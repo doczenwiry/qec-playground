@@ -20,6 +20,7 @@ import logging
 import numpy as np
 import clifft
 import stim
+from IPython.core.display import Markdown
 
 from library.qubit_array import QubitArray
 from library.utils.stim.noise import make_noisy, NOISELESS
@@ -234,11 +235,12 @@ class Circuitry:
 
     def to_crumble_url(
         self,
+        label: str = "",
         polygons: bool = True,
         spacing: bool = False,
         location: str = "https://algassert.com/crumble.html",
         marks: Optional[list[tuple[int, dict[int, str], int]]] = None,
-    ):
+    ) -> Markdown:
         circuit, offsets = self._as_noisy_stim()
         compact, mapping = self.compact_qubits(circuit, extra=self.__polygon_qubits)
         stripped = Circuitry._as_stripped_stim(compact)
@@ -254,11 +256,13 @@ class Circuitry:
         elif polygons:
             lines = self.__insert_polygons(lines, offsets, mapping, spacing=spacing)
 
-        return (
+        complete_url = (
             location
             + "#circuit="
             + ";".join(lines).replace(" ", "_").replace(f"[{NOISELESS}]", "")
         )
+
+        return Markdown(f"[Open in Crumble ({label})]({complete_url})")
 
     def to_file(
         self,
