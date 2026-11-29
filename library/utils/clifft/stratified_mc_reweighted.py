@@ -23,7 +23,7 @@ import time
 from scipy.stats import binom
 
 from library.core.circuitry import Circuitry
-from library.core.decoder_complementary_gap import ComplementaryGapDecoder
+from library.core.decoding.complementary_gap import ComplementaryGapDecoder
 
 __all__ = ["compute_ler_curves"]
 

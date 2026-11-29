@@ -14,7 +14,7 @@
 
 import logging
 from collections import Counter
-from typing import Union, cast, Mapping
+from typing import Union, cast, Mapping, Optional
 
 import clifft
 import matplotlib.pyplot as plt
@@ -23,8 +23,10 @@ import pandas as pd
 import seaborn as sns
 from matplotlib.container import BarContainer
 from matplotlib.colors import to_rgba
+
+from library.core.common import Pauli
 from library.core.circuitry import Circuitry
-from library.core.decoder import Decoder
+from library.core.decoding.matching import AbstractDecoder
 
 __all__ = [
     "plot_observable_outcomes",
@@ -44,13 +46,21 @@ def sample_outcomes(
     chunk: float = 1e6,
     replace_proxies: bool = False,
     seed: int = SEED,
-    decode: bool = True,
+    decoder_type: Optional[type[AbstractDecoder]] = None,
 ) -> pd.DataFrame:
     if isinstance(scenarios, Circuitry):
         scenarios = {"circuit": scenarios}
 
+    decoders: dict[Pauli, AbstractDecoder] = {}
+
     records: list[dict] = []
     for scenario, circuit in scenarios.items():
+        if decoder_type is not None:
+            for observable in (Pauli.X, Pauli.Z):
+                decoder = decoder_type.build(circuit, observable)
+                if decoder is not None:
+                    decoders[observable] = decoder
+
         program = circuit.as_clifft(
             per=physical_error_rate, replace_proxies=replace_proxies
         )
@@ -62,7 +72,6 @@ def sample_outcomes(
             )
 
         counters: Counter[tuple[float, float, float, int, int]] = Counter()
-        decoder = Decoder.build(circuit) if decode else None
 
         surviving_shots = 0
         observed_1s = 0
@@ -80,38 +89,52 @@ def sample_outcomes(
             surviving_shots += int(results.passed_shots)
             observed_1s += int(results.observable_ones[0])
 
-            predictions_x = np.zeros(len(results.exp_vals), dtype=np.uint8)
-            predictions_z = np.zeros(len(results.exp_vals), dtype=np.uint8)
-            if decoder is not None:
+            n = int(results.passed_shots)
+            flips: dict[Pauli, np.ndarray] = {
+                basis: np.zeros(n, dtype=np.uint8) for basis in (Pauli.X, Pauli.Z)
+            }
+            confidences: dict[Pauli, np.ndarray] = {}
+            if decoder_type is not None:
                 detection_events = np.unpackbits(
                     results.detectors,
                     axis=1,
                     count=program.num_detectors,
                     bitorder="little",
                 )
-                predictions_x, predictions_z = decoder.decode(detection_events)
 
-            if expectation_probes:
-                expectation_values = np.round(results.exp_vals[:, :3], 6) + 0.0
-            else:
-                expectation_values = np.full((len(predictions_x), 3), np.nan)
+                for observable, decoder in decoders.items():
+                    flips[observable], confidences[observable] = decoder.decode(
+                        detection_events
+                    )
 
-            keys = np.column_stack([expectation_values, predictions_x, predictions_z])
-            unique_values, counts = np.unique(keys, axis=0, return_counts=True)
+                if expectation_probes:
+                    expectation_values = np.round(results.exp_vals[:, :3], 6) + 0.0
+                else:
+                    expectation_values = np.full((len(flips[Pauli.X]), 3), np.nan)
 
-            for (x, y, z, xp, zp), cnt in zip(unique_values, counts):
-                quintuplet: tuple[float, float, float, int, int] = (
-                    np.nan if np.isnan(x) else float(x),
-                    np.nan if np.isnan(y) else float(y),
-                    np.nan if np.isnan(z) else float(z),
-                    int(xp),
-                    int(zp),
+                keys = np.column_stack(
+                    [expectation_values, flips[Pauli.Z], flips[Pauli.X]]
                 )
-                counters[quintuplet] += int(cnt)
+                unique_values, counts = np.unique(keys, axis=0, return_counts=True)
 
-            del results, unique_values
+                for (x, y, z, xp, zp), cnt in zip(unique_values, counts):
+                    quintuplet: tuple[float, float, float, int, int] = (
+                        np.nan if np.isnan(x) else float(x),
+                        np.nan if np.isnan(y) else float(y),
+                        np.nan if np.isnan(z) else float(z),
+                        int(xp),
+                        int(zp),
+                    )
+                    counters[quintuplet] += int(cnt)
 
-        for (x, y, z, pred_x, pred_z), count in counters.items():
+                del unique_values
+
+            del results
+
+        if not counters:
+            counters[(np.nan, np.nan, np.nan, 0, 0)] = 0
+
+        for (x, y, z, x_correction, z_correction), count in counters.items():
             observed_0s = surviving_shots - observed_1s
             records.append(
                 {
@@ -119,8 +142,8 @@ def sample_outcomes(
                     "expectation_x": x,
                     "expectation_y": y,
                     "expectation_z": z,
-                    "prediction_x": pred_x,
-                    "prediction_z": pred_z,
+                    "x-correction": x_correction,
+                    "z-correction": z_correction,
                     "count": int(count),
                     "m=0": observed_0s,
                     "m=1": observed_1s,
@@ -182,6 +205,7 @@ def format_fraction(fraction: float) -> str:
     return rf"$\mathtt{{{text}}}$"
 
 
+# Thanks, Claude.AI (November 2026)
 def plot_expectation_values(
     outcomes: pd.DataFrame,
     expected: Mapping[str, float],
@@ -195,11 +219,7 @@ def plot_expectation_values(
     )
     if missing.any():
         empty = ", ".join(map(str, dict.fromkeys(outcomes.loc[missing, "scenario"])))
-        raise ValueError(
-            f"No expectation values found scenario: {empty}. "
-            "Postselection discarded every shot, so there are no expectation values to plot; "
-            "increase shots or check the postselected detectors."
-        )
+        raise ValueError(f"No expectation values found scenario: {empty}. ")
 
     ideal = np.array([expected[pauli] for pauli in "XYZ"])
     groups = list(outcomes.groupby("scenario", sort=False))
@@ -264,10 +284,10 @@ def plot_decoder_predictions(
     for ax, (scenario, selected) in zip(axes[0, :], groups):
         surviving = max(int(selected["surviving_shots"].iloc[0]), 1)
         counts = {name: 0 for name in names.values()}
-        for (px, pz), count in (
-            selected.groupby(["prediction_x", "prediction_z"])["count"].sum().items()
+        for (cx, cz), count in (
+            selected.groupby(["x-correction", "z-correction"])["count"].sum().items()
         ):
-            counts[names[(int(px), int(pz))]] += int(count)
+            counts[names[(int(cx), int(cz))]] += int(count)
 
         ordered = sorted(counts.items(), key=lambda item: item[1], reverse=True)
         labels = [name for name, _ in ordered]
@@ -309,7 +329,7 @@ def plot_decoder_accuracy(
         surviving = max(int(selected["surviving_shots"].iloc[0]), 1)
         table = selected.pivot_table(
             index=["expectation_x", "expectation_y", "expectation_z"],
-            columns=["prediction_x", "prediction_z"],
+            columns=["x-correction", "z-correction"],
             values="count",
             aggfunc="sum",
             fill_value=0,
@@ -318,9 +338,9 @@ def plot_decoder_accuracy(
 
         def fixing_column(triplet: tuple[float, float, float]) -> int:
             column = len(corrections)
-            for j, (px, pz) in enumerate(corrections.values()):
+            for j, (cx, cz) in enumerate(corrections.values()):
                 decoded = np.array(triplet) * np.array(
-                    [1 - 2 * pz, 1 - 2 * (px ^ pz), 1 - 2 * px]
+                    [1 - 2 * cz, 1 - 2 * (cx ^ cz), 1 - 2 * cx]
                 )
                 if np.allclose(decoded, ideal, atol=1e-6):
                     column = j
@@ -337,9 +357,9 @@ def plot_decoder_accuracy(
         image = np.ones((*fractions.shape, 4))
         vmin = 1e-5
         for i, triplet in enumerate(triplets):
-            for j, (px, pz) in enumerate(corrections.values()):
+            for j, (cx, cz) in enumerate(corrections.values()):
                 decoded = triplet * np.array(
-                    [1 - 2 * pz, 1 - 2 * (px ^ pz), 1 - 2 * px]
+                    [1 - 2 * cz, 1 - 2 * (cx ^ cz), 1 - 2 * cx]
                 )
 
                 scaled = np.clip(
