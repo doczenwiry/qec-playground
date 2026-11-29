@@ -33,7 +33,7 @@ from typing import Union
 import numpy as np
 import stim
 
-from library.circuitry import Circuitry
+from library.core.circuitry import Circuitry
 
 _IGNORED = ("QUBIT_COORDS", "DETECTOR", "OBSERVABLE_INCLUDE", "SHIFT_COORDS")
 

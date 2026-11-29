@@ -19,10 +19,10 @@ import logging
 
 import stim  # type: ignore[import-untyped]
 
-from library.circuitry import Circuitry
-from library.detector import DetectorTag
-from library.common import Pauli
-from library.qubit_array import QubitArray
+from library.core.circuitry import Circuitry
+from library.core.detector import DetectorTag
+from library.core.common import Pauli
+from library.core.qubit_array import QubitArray
 from library.utils.stim.noise import NOISELESS
 
 logger = logging.getLogger(__name__)

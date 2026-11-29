@@ -12,11 +12,11 @@
 #   See the License for the specific language governing permissions and
 #   limitations under the License.
 
-from library.circuitry import Circuitry
-from library.detector import DetectorTag
-from library.common import Pauli
-from library.compact_junction_patch import JunctionPatch
-from library.qubit_array import QubitArray
+from library.core.circuitry import Circuitry
+from library.core.detector import DetectorTag
+from library.core.common import Pauli
+from library.junction_patch import JunctionPatch
+from library.core.qubit_array import QubitArray
 from library.steane_code.compact_patch import SteaneCodePatch
 from library.surface_code.expansion import ExpansionSurgery
 from library.surface_code.patch import SurfaceCodePatch
@@ -412,8 +412,8 @@ class MagicStateCultivation:
             )
 
     def expansion_byproducts(
-        self, prefix: str = "TGT:EXP:R0"
-    ) -> tuple[list[str], list[str]]:
+        self, basis: Pauli, prefix: str = "TGT:EXP:R0"
+    ) -> list[str]:
         """Produces the byproducts operators resulting from the expansion.
 
         The Z-type ones flip the Z_L row (apply them as corrections of the decode measurement),
@@ -421,14 +421,16 @@ class MagicStateCultivation:
         """
         tx, ty = self.target.anchor
         width = self.target.distance - self.source.distance
-        byproducts: dict[str, list[str]] = {"X": [], "Z": []}
-        for stabilizer in "XZ":
-            for (px, py), (qa, qi) in self.target.qubits[stabilizer].items():
-                across = px - tx if stabilizer == "X" else py - ty
-                prepared = (
-                    (px - tx > py - ty) if stabilizer == "X" else (px - tx < py - ty)
-                )
-                inherited = self.source.get_qubit_index(stabilizer, qa) != -1
-                if 0 < across < width and not prepared and not inherited:
-                    byproducts[stabilizer].append(f"{prefix}:{stabilizer}{qi}")
-        return byproducts["Z"], byproducts["X"]
+        byproducts: list[str] = []
+
+        if basis not in (Pauli.X, Pauli.Z):
+            raise ValueError("Only bases X and Z are supported.")
+
+        for (px, py), (qa, qi) in self.target.qubits[basis.name].items():
+            across = px - tx if basis == Pauli.X else py - ty
+            prepared = (px - tx > py - ty) if basis == Pauli.X else (px - tx < py - ty)
+            inherited = self.source.get_qubit_index(basis.name, qa) != -1
+            if 0 < across < width and not prepared and not inherited:
+                byproducts.append(f"{prefix}:{basis.name}{qi}")
+
+        return byproducts

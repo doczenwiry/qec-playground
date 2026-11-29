@@ -18,7 +18,7 @@ import pandas as pd
 import seaborn as sns
 from matplotlib.container import BarContainer
 
-from library.circuitry import Circuitry
+from library.core.circuitry import Circuitry
 
 __all__ = ["sample"]
 

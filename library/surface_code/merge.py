@@ -15,10 +15,10 @@
 from typing import Optional
 
 
-from library.circuitry import Circuitry
-from library.qubit_array import QubitArray
+from library.core.circuitry import Circuitry
+from library.core.qubit_array import QubitArray
 from library.surface_code.patch import SurfaceCodePatch
-from library.common import Pauli
+from library.core.common import Pauli
 
 
 class MergeSurgery:

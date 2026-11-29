@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from enum import Flag, auto
 from typing import Optional
 
-from library.common import Pauli
+from library.core.common import Pauli
 
 
 class DetectorTag(Flag):

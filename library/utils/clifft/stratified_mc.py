@@ -22,7 +22,7 @@ import numpy as np
 import sinter
 import time
 from scipy.stats import binom
-from library.circuitry import Circuitry
+from library.core.circuitry import Circuitry
 
 __all__ = ["compute_ler_curve"]
 

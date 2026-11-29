@@ -16,9 +16,9 @@ from typing import Optional
 
 import itertools
 
-from library.circuitry import Circuitry
-from library.detector import DetectorTag
-from library.qubit_array import QubitArray
+from library.core.circuitry import Circuitry
+from library.core.detector import DetectorTag
+from library.core.qubit_array import QubitArray
 from library.surface_code.patch import SurfaceCodePatch
 
 

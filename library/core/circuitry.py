@@ -22,8 +22,8 @@ import clifft
 import stim
 from IPython.core.display import Markdown
 
-from library.detector import Detector, DetectorTag
-from library.qubit_array import QubitArray
+from library.core.detector import Detector, DetectorTag
+from library.core.qubit_array import QubitArray
 from library.utils.stim.noise import make_noisy, NOISELESS
 
 
@@ -111,29 +111,33 @@ class Circuitry:
             proxied = 0
             expected = 0
             for tag in instruction.tag.split(","):
-                if tag.startswith("proxy:") and replace_proxies:
-                    if proxied != 0:
-                        raise ValueError(
-                            "An instruction should have at most a single proxy tag."
-                        )
-                    line = tag[6:] + line[len(instruction.name) :]
-                    proxied += 1
-                elif tag.startswith("expectations:") and instruction.name == "I":
-                    if expected != 0:
-                        raise ValueError(
-                            "An instruction should have at most a single expectation tag."
-                        )
-                    preceding_lines.append(
-                        "EXP_VAL "
-                        + " ".join(
-                            f"{pauli}{qubit}"
-                            for pauli, qubit in itertools.product(
-                                tag[13:],
-                                [target.value for target in instruction.targets_copy()],
+                if replace_proxies:
+                    if tag.startswith("proxy:"):
+                        if proxied != 0:
+                            raise ValueError(
+                                "An instruction should have at most a single proxy tag."
+                            )
+                        line = tag[6:] + line[len(instruction.name) :]
+                        proxied += 1
+                    elif tag.startswith("expectations:") and instruction.name == "I":
+                        if expected != 0:
+                            raise ValueError(
+                                "An instruction should have at most a single expectation tag."
+                            )
+                        preceding_lines.append(
+                            "EXP_VAL "
+                            + " ".join(
+                                f"{pauli}{qubit}"
+                                for pauli, qubit in itertools.product(
+                                    tag[13:],
+                                    [
+                                        target.value
+                                        for target in instruction.targets_copy()
+                                    ],
+                                )
                             )
                         )
-                    )
-                    expected += 1
+                        expected += 1
             text.extend(preceding_lines)
             text.append(line)
 

@@ -19,7 +19,7 @@ from typing import Optional
 import numpy as np
 import sinter
 
-from library.circuitry import Circuitry
+from library.core.circuitry import Circuitry
 
 __all__ = ["compute_ler_curve"]
 

@@ -22,7 +22,7 @@ import numpy as np
 import pandas as pd
 import seaborn as sns
 from matplotlib.container import BarContainer
-from library.circuitry import Circuitry
+from library.core.circuitry import Circuitry
 
 __all__ = ["plot_observable_outcomes", "plot_expectation_values", "sample_outcomes"]
 
@@ -153,10 +153,10 @@ def plot_observable_outcomes(
 
 def format_fraction(fraction: float) -> str:
     percentage = 100 * fraction
-    label = f"{percentage:.2f}%"
+    text = f"{percentage:.2f}\\%"
     if 0.0 < percentage < 0.01:
-        label = "> 0.00%"
-    return label
+        text = "> 0.00\\%"
+    return rf"$\mathtt{{{text}}}$"
 
 
 def plot_expectation_values(
@@ -185,9 +185,9 @@ def plot_expectation_values(
     )
 
     for ax, scenario in zip(axes[0, :], scenarios):
-        rows = expectations[expectations["scenario"] == scenario].sort_values(
-            by="count", ascending=False
-        )
+        selected: pd.DataFrame = expectations.loc[expectations["scenario"] == scenario]
+        rows = selected.sort_values(by="count", ascending=False)
+
         values = rows[["<X>", "<Y>", "<Z>"]].to_numpy()
         counts = rows["count"].to_numpy()
         fractions = counts / rows["surviving_shots"].to_numpy()
@@ -207,7 +207,7 @@ def plot_expectation_values(
         )
 
         ax.set_xlabel(
-            r"Expectations of $\langle X \rangle, \langle Y \rangle, \langle Z \rangle$",
+            r"Expectations of $\mathbf{\langle\overline{X}\rangle, \langle\overline{Y}\rangle, \langle\overline{Z}\rangle}$",
             fontsize=fontsize,
         )
         ax.set_ylim(0.0, 1.075)

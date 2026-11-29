@@ -20,9 +20,10 @@ import numpy as np
 import pymatching  # type: ignore[import-untyped]
 import stim  # type: ignore[import-untyped]
 
-from library.circuitry import Circuitry
+from library.core.circuitry import Circuitry
 
 __all__ = ["Decoder"]
+
 
 @dataclass(frozen=True)
 class Decoder:
@@ -36,7 +37,7 @@ class Decoder:
 
         decoder: Optional[Decoder] = None
         if len(decoding_detectors) > 0:
-            mapping = {int(old) : new for new, old in enumerate(decoding_detectors)}
+            mapping = {int(old): new for new, old in enumerate(decoding_detectors)}
             dem = circuitry.as_stim(per=1e-3, keep_polygons=False).detector_error_model(
                 decompose_errors=True, ignore_decomposition_failures=True
             )
@@ -50,24 +51,30 @@ class Decoder:
 
                     # Skip the error if it touches any postselected detector.
                     if any(
-                        postselected[d] for component_detectors, _ in components for d in component_detectors
+                        postselected[d]
+                        for component_detectors, _ in components
+                        for d in component_detectors
                     ):
                         continue
 
                     for detectors, observables in components:
                         _add_component(
-                            matching, [mapping[d] for d in detectors], observables, probability
+                            matching,
+                            [mapping[d] for d in detectors],
+                            observables,
+                            probability,
                         )
 
             if matching.num_detectors < len(decoding_detectors):
-                matching.add_boundary_edge(len(decoding_detectors) - 1, weight = 1e9)
+                matching.add_boundary_edge(len(decoding_detectors) - 1, weight=1e9)
 
             decoder = Decoder(matching, decoding_detectors)
 
         return decoder
 
+
 def _split_components(
-    targets: list[stim.DemTarget]
+    targets: list[stim.DemTarget],
 ) -> list[tuple[list[int], set[int]]]:
     components: list[tuple[list[int], set[int]]] = [([], set())]
     for target in targets:
@@ -78,6 +85,7 @@ def _split_components(
         elif target.is_logical_observable_id():
             components[-1][1].add(target.val)
     return components
+
 
 def _add_component(
     matching: pymatching.Matching,
@@ -91,13 +99,18 @@ def _add_component(
         raise ValueError(f"Non-graphlike error on decoded detectors {detectors}.")
     if len(detectors) == 2:
         matching.add_edge(
-            detectors[0], detectors[1],
-            fault_ids=observables, weight=weight, error_probability=probability,
+            detectors[0],
+            detectors[1],
+            fault_ids=observables,
+            weight=weight,
+            error_probability=probability,
             merge_strategy="independent",
         )
     elif len(detectors) == 1:
         matching.add_boundary_edge(
             detectors[0],
-            fault_ids=observables, weight=weight, error_probability=probability,
+            fault_ids=observables,
+            weight=weight,
+            error_probability=probability,
             merge_strategy="independent",
         )

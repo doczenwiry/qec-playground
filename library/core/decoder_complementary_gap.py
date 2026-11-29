@@ -20,7 +20,7 @@ import numpy as np
 import pymatching  # type: ignore[import-untyped]
 import stim  # type: ignore[import-untyped]
 
-from library.circuitry import Circuitry
+from library.core.circuitry import Circuitry
 
 __all__ = ["ComplementaryGapDecoder"]
 
