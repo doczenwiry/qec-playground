@@ -148,13 +148,11 @@ def compute_ler_curves(
     noise_levels: Optional[np.ndarray] = None,
     workers: Optional[int] = None,
     exclude: Optional[list[str]] = None,
-    proxy_replacements: Optional[dict[str, str]] = None,
+    replace_proxies: bool = False,
 ) -> tuple[dict[str, pandas.DataFrame], dict[str, pandas.DataFrame]]:
     """Computes the PER/LER curves using Stratified Monte Carlo Sampling."""
     if exclude is None:
         exclude = []
-    if proxy_replacements is None:
-        proxy_replacements = {}
 
     if workers is None:
         workers = (os.process_cpu_count() or 2) - 1
@@ -170,8 +168,8 @@ def compute_ler_curves(
 
         # Compile the Clifft program to compute the Conditional Error Rates.
         program = circuitry.as_clifft(
-            proxy_replacements,
             per=float(0.001),
+            replace_proxies=replace_proxies,
             deterministic=True,
         )
 

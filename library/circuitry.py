@@ -99,7 +99,7 @@ class Circuitry:
     def as_text(
         self,
         per: Optional[float] = None,
-        proxy_replacements: Optional[dict[str, str]] = None,
+        replace_proxies: bool = False,
         keep_polygons: bool = True,
         keep_tags: bool = True,
     ) -> str:
@@ -108,9 +108,6 @@ class Circuitry:
             noisy,
             extra=self.__polygon_qubits if keep_polygons else {},
         )
-
-        if proxy_replacements is None:
-            proxy_replacements = {}
 
         text = []
         for instruction in circuit.flattened():
@@ -122,12 +119,9 @@ class Circuitry:
                     tag=instruction.tag if keep_tags else "",
                 )
             )
-            instruction_tags = instruction.tag.split(",")
-            tag = next(
-                (part for part in instruction_tags if part in proxy_replacements), None
-            )
-            if tag is not None:
-                line = proxy_replacements[tag] + line[len(instruction.name) :]
+            for tag in instruction.tag.split(","):
+                if tag.startswith("proxy:") and replace_proxies:
+                    line = tag[6:] + line[len(instruction.name) :]
             text.append(line)
 
         if keep_polygons:
@@ -145,12 +139,17 @@ class Circuitry:
 
     def as_clifft(
         self,
-        proxy_replacements: dict[str, str],
+        replace_proxies: bool = False,
         per: Optional[float] = None,
         deterministic: bool = False,
     ) -> clifft.Program:
         return clifft.compile(
-            self.as_text(per, proxy_replacements, keep_tags=False, keep_polygons=False),
+            self.as_text(
+                per=per,
+                replace_proxies=replace_proxies,
+                keep_tags=False,
+                keep_polygons=False,
+            ),
             postselection_mask=[int(flag) for flag in self.postselection_mask],
             normalize_syndromes=deterministic,
         )
@@ -269,14 +268,17 @@ class Circuitry:
         filename: str,
         polygons: bool = True,
         per: Optional[float] = None,
-        proxy_replacements: Optional[dict[str, str]] = None,
+        replace_proxies: bool = False,
         keep_tags: bool = True,
     ):
         circuit_text = self.as_text(
-            per, proxy_replacements, keep_polygons=polygons, keep_tags=keep_tags
+            per,
+            replace_proxies=replace_proxies,
+            keep_polygons=polygons,
+            keep_tags=keep_tags,
         )
 
-        filename += ".stim" if proxy_replacements is None else ".clifft"
+        filename += ".clifft" if replace_proxies is None else ".stim"
         with open(filename, "w", encoding="utf-8") as file:
             file.write(circuit_text)
 

@@ -121,13 +121,13 @@ def _stratified_mc_sampling(
         total_shots += total
         weighted_errors += weight * ler
         weighted_survival += weight * passed / total
-        weighted_variance += weight ** 2 * ler * (1.0 - ler) / total
+        weighted_variance += weight**2 * ler * (1.0 - ler) / total
 
     # Normalize all weighted accumulations to the total of the binomial PMF
     normalization = pmf.sum()
     weighted_errors /= normalization
     weighted_survival /= normalization
-    weighted_variance /= normalization ** 2
+    weighted_variance /= normalization**2
 
     shots = (
         max(round(weighted_errors * (1.0 - weighted_errors) / weighted_variance), 1)
@@ -154,13 +154,11 @@ def compute_ler_curve(
     workers: Optional[int] = None,
     directory: str = "simulations",
     exclude: Optional[list[str]] = None,
-    proxy_replacements: Optional[dict[str, str]] = None,
+    replace_proxies: bool = False,
 ) -> list[str]:
     """Computes the PER/LER curves using Stratified Monte Carlo Sampling."""
     if exclude is None:
         exclude = []
-    if proxy_replacements is None:
-        proxy_replacements = {}
 
     if workers is None:
         workers = (os.process_cpu_count() or 2) - 1
@@ -193,8 +191,8 @@ def compute_ler_curve(
 
             # Compile the Clifft program
             program = circuitry.as_clifft(
-                proxy_replacements,
                 per=float(per),
+                replace_proxies=replace_proxies,
                 deterministic=True,
             )
 
@@ -203,7 +201,7 @@ def compute_ler_curve(
             total, discards, errors = _stratified_mc_sampling(
                 program,
                 max_shots_per_stratum=int(max_shots_per_stratum),
-                batch=10 ** 6,
+                batch=10**6,
                 target_errors=target_errors,
                 workers=workers,
             )

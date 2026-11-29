@@ -12,7 +12,7 @@
 #   See the License for the specific language governing permissions and
 #   limitations under the License.
 
-from typing import Union, cast, Optional
+from typing import Union, cast
 
 import clifft
 import matplotlib.pyplot as plt
@@ -37,19 +37,16 @@ def sample(
     shots=1e6,
     figsize: tuple[float, float] = (11, 5),
     fontsize: int = 12,
-    proxy_replacements: Optional[dict[str, str]] = None,
+    replace_proxies: bool = False,
 ):
     if isinstance(scenarios, Circuitry):
         scenarios = {"circuit": scenarios}
-
-    if proxy_replacements is None:
-        proxy_replacements = {}
 
     records: list[dict] = []
 
     for scenario, circuit in scenarios.items():
         program = circuit.as_clifft(
-            proxy_replacements=proxy_replacements, per=physical_error_rate
+            replace_proxies=replace_proxies, per=physical_error_rate
         )
         if postselection:
             results = clifft.sample_survivors(
