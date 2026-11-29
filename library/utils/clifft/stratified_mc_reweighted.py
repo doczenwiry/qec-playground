@@ -192,11 +192,12 @@ def compute_ler_curves(
                 built = decoder_type.build(circuitry, observable)
                 if built is not None:
                     decoders[observable] = built
-            evaluator = ProbeEvaluator(
-                decoders=decoders,
-                expected=np.array([expected[p] for p in "XYZ"]),
-                gap_threshold=gap_threshold,
-            )
+            if program.num_exp_vals == 3:
+                evaluator = ProbeEvaluator(
+                    decoders=decoders,
+                    expected=np.array([expected[p] for p in "XYZ"]),
+                    gap_threshold=gap_threshold,
+                )
 
         start = time.monotonic()
         print(f"Computing Conditional Error Rates for {scenario} ...")

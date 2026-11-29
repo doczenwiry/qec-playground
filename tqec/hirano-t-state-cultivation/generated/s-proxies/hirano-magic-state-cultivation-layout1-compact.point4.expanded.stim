@@ -1081,10 +1081,12 @@ TICK[noiseless]
 CX[noiseless] 47 1 0 2
 TICK[noiseless]
 CX[noiseless] 1 0 rec[-218] 1 rec[-217] 1 rec[-216] 1 rec[-165] 1 rec[-162] 1 rec[-159] 1 rec[-156] 1 rec[-153] 1 rec[-150] 1 rec[-147] 1
+CZ[noiseless] rec[-224] 1 rec[-220] 1 rec[-219] 1 rec[-191] 1 rec[-190] 1 rec[-189] 1 rec[-187] 1 rec[-186] 1 rec[-185] 1
 TICK[noiseless]
+I[noiseless,expectations:XYZ] 1
 S_DAG[noiseless,proxy:T_DAG] 1
 TICK[noiseless]
 MX[noiseless] 1
 M[noiseless] 0
 TICK[noiseless]
-OBSERVABLE_INCLUDE(0) rec[-2] rec[-226] rec[-222] rec[-221] rec[-193] rec[-192] rec[-191] rec[-189] rec[-188] rec[-187]
+OBSERVABLE_INCLUDE(0) rec[-2]

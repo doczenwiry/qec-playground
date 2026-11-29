@@ -87,9 +87,11 @@ class Circuitry:
         self,
         per: Optional[float] = None,
         replace_proxies: bool = False,
+        expectation_probes: Optional[bool] = None,
         keep_polygons: bool = True,
         keep_tags: bool = True,
     ) -> str:
+        probes = replace_proxies if expectation_probes is None else expectation_probes
         noisy, offsets = self._as_noisy_stim(per, keep_polygon_coords=keep_polygons)
         circuit, mapping = self.compact_qubits(
             noisy,
@@ -107,38 +109,33 @@ class Circuitry:
                 )
             )
 
-            preceding_lines = []
             proxied = 0
             expected = 0
             for tag in instruction.tag.split(","):
-                if replace_proxies:
-                    if tag.startswith("proxy:"):
-                        if proxied != 0:
-                            raise ValueError(
-                                "An instruction should have at most a single proxy tag."
-                            )
-                        line = tag[6:] + line[len(instruction.name) :]
-                        proxied += 1
-                    elif tag.startswith("expectations:") and instruction.name == "I":
-                        if expected != 0:
-                            raise ValueError(
-                                "An instruction should have at most a single expectation tag."
-                            )
-                        preceding_lines.append(
-                            "EXP_VAL "
-                            + " ".join(
-                                f"{pauli}{qubit}"
-                                for pauli, qubit in itertools.product(
-                                    tag[13:],
-                                    [
-                                        target.value
-                                        for target in instruction.targets_copy()
-                                    ],
-                                )
-                            )
+                if replace_proxies and tag.startswith("proxy:"):
+                    if proxied != 0:
+                        raise ValueError(
+                            "An instruction should have at most a single proxy tag."
                         )
-                        expected += 1
-            text.extend(preceding_lines)
+                    line = tag[6:] + line[len(instruction.name) :]
+                    proxied += 1
+                elif (
+                    tag.startswith("expectations:")
+                    and instruction.name == "I"
+                    and probes
+                ):
+                    if expected != 0:
+                        raise ValueError(
+                            "An instruction should have at most a single expectation tag."
+                        )
+                    line = "EXP_VAL " + " ".join(
+                        f"{pauli}{qubit}"
+                        for pauli, qubit in itertools.product(
+                            tag[13:],
+                            [target.value for target in instruction.targets_copy()],
+                        )
+                    )
+                    expected += 1
             text.append(line)
 
         if keep_polygons:
@@ -152,7 +149,9 @@ class Circuitry:
     def as_stim(
         self, per: Optional[float] = None, keep_polygons: bool = True
     ) -> stim.Circuit:
-        return stim.Circuit(self.as_text(per, keep_polygons=keep_polygons))
+        return stim.Circuit(
+            self.as_text(per, expectation_probes=False, keep_polygons=keep_polygons)
+        )
 
     def as_clifft(
         self,
@@ -164,6 +163,7 @@ class Circuitry:
             self.as_text(
                 per=per,
                 replace_proxies=replace_proxies,
+                expectation_probes=True,
                 keep_tags=False,
                 keep_polygons=False,
             ),
@@ -281,7 +281,7 @@ class Circuitry:
             keep_tags=keep_tags,
         )
 
-        filename += ".clifft" if replace_proxies is None else ".stim"
+        filename += ".clifft" if replace_proxies else ".stim"
         with open(filename, "w", encoding="utf-8") as file:
             file.write(circuit_text)
 

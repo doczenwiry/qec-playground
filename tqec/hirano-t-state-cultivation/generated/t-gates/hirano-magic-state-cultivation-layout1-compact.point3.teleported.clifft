@@ -685,10 +685,12 @@ TICK[noiseless]
 CX[noiseless] 47 16 9 17
 TICK[noiseless]
 CX[noiseless] 16 9 rec[-50] 16 rec[-49] 16 rec[-48] 16
+CZ[noiseless] rec[-56] 16 rec[-52] 16 rec[-51] 16
 TICK[noiseless]
+EXP_VAL X16 Y16 Z16
 T_DAG[noiseless,proxy:T_DAG] 16
 TICK[noiseless]
 MX[noiseless] 16
 M[noiseless] 9
 TICK[noiseless]
-OBSERVABLE_INCLUDE(0) rec[-2] rec[-58] rec[-54] rec[-53]
+OBSERVABLE_INCLUDE(0) rec[-2]
