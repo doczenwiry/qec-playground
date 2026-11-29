@@ -17,6 +17,7 @@ from enum import auto, Flag
 from typing import Union, Iterable, Optional
 import logging
 
+import itertools
 import numpy as np
 import clifft
 import stim
@@ -119,9 +120,35 @@ class Circuitry:
                     tag=instruction.tag if keep_tags else "",
                 )
             )
+
+            preceding_lines = []
+            proxied = 0
+            expected = 0
             for tag in instruction.tag.split(","):
                 if tag.startswith("proxy:") and replace_proxies:
+                    if proxied != 0:
+                        raise ValueError(
+                            "An instruction should have at most a single proxy tag."
+                        )
                     line = tag[6:] + line[len(instruction.name) :]
+                    proxied += 1
+                elif tag.startswith("expectations:") and instruction.name == "I":
+                    if expected != 0:
+                        raise ValueError(
+                            "An instruction should have at most a single expectation tag."
+                        )
+                    preceding_lines.append(
+                        "EXP_VAL "
+                        + " ".join(
+                            f"{pauli}{qubit}"
+                            for pauli, qubit in itertools.product(
+                                tag[13:],
+                                [target.value for target in instruction.targets_copy()],
+                            )
+                        )
+                    )
+                    expected += 1
+            text.extend(preceding_lines)
             text.append(line)
 
         if keep_polygons:

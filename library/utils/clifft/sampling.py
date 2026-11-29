@@ -12,76 +12,130 @@
 #   See the License for the specific language governing permissions and
 #   limitations under the License.
 
-from typing import Union, cast
+import logging
+from collections import Counter
+from typing import Union, cast, Mapping, Optional
 
 import clifft
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 import seaborn as sns
 from matplotlib.container import BarContainer
 from library.circuitry import Circuitry
 
-__all__ = ["sample"]
+__all__ = ["sample_outcomes"]
 
 
 SEED = 42
 
 
-# Thanks, Claude.AI (September 2026)
-def sample(
+def sample_outcomes(
     scenarios: Union[Circuitry, dict[str, Circuitry]],
     physical_error_rate: float = 0.0,
-    postselection: bool = False,
-    title: str = "Sampling results",
-    label: str = "Scenario",
     shots=1e6,
-    figsize: tuple[float, float] = (11, 5),
-    fontsize: int = 12,
+    chunk: float = 1e6,
     replace_proxies: bool = False,
-):
+    seed: int = SEED,
+) -> pd.DataFrame:
     if isinstance(scenarios, Circuitry):
         scenarios = {"circuit": scenarios}
 
     records: list[dict] = []
-
     for scenario, circuit in scenarios.items():
         program = circuit.as_clifft(
-            replace_proxies=replace_proxies, per=physical_error_rate
+            per=physical_error_rate, replace_proxies=replace_proxies
         )
-        if postselection:
-            results = clifft.sample_survivors(
-                program, keep_records=True, shots=int(shots), seed=SEED
+
+        expectation_probes: Optional[Counter[tuple[float, float, float]]] = (
+            Counter() if program.num_exp_vals == 3 else None
+        )
+
+        if expectation_probes is None:
+            logging.warning(
+                f"Not enough exp_vals present in {scenario}. Missing EXP_VALs ?"
             )
-        else:
-            results = clifft.sample(program, shots=int(shots), seed=SEED)
-        outcomes = results.observables[:, 0]
 
-        kept = len(outcomes)
-        ones = int(outcomes.sum())
-        counts = {0: kept - ones, 1: ones}
+        surviving_shots = 0
+        observed_1s = 0
+        for index, start in enumerate(range(0, int(shots), int(chunk))):
+            results = clifft.sample_survivors(
+                program,
+                keep_records=True,
+                bit_packed=True,
+                shots=int(min(chunk, shots - start)),
+                seed=seed + index,
+            )
 
-        for outcome, count in counts.items():
-            records.append(
+            assert results.passed_shots is not None
+            assert results.observable_ones is not None
+            surviving_shots += int(results.passed_shots)
+            observed_1s += int(results.observable_ones[0])
+
+            if expectation_probes is None:
+                continue
+
+            exp_values, chunk_counts = np.unique(
+                np.round(results.exp_vals[:, :3], 6) + 0.0, axis=0, return_counts=True
+            )
+            expectation_probes.update(
                 {
-                    label: scenario,
-                    "Measured": outcome,
-                    "Count": count,
-                    "Fraction": count / max(kept, 1),
+                    (float(x), float(y), float(z)): int(cnt)
+                    for (x, y, z), cnt in zip(exp_values, chunk_counts)
                 }
             )
 
-    dataframe = pd.DataFrame(records)
+            del results, exp_values
+
+        if expectation_probes is None:
+            expectation_probes = Counter({(np.nan, np.nan, np.nan): 0})
+
+        for (x, y, z), count in expectation_probes.items():
+            observed_0s = surviving_shots - observed_1s
+            records.append(
+                {
+                    "scenario": scenario,
+                    "<X>": x,
+                    "<Y>": y,
+                    "<Z>": z,
+                    "count": int(count),
+                    "m=0": observed_0s,
+                    "m=1": observed_1s,
+                    "surviving_shots": surviving_shots,
+                }
+            )
+
+    return pd.DataFrame(records)
+
+
+def plot_observable_outcomes(
+    outcomes: pd.DataFrame,
+    title: str = "Sampled outcomes",
+    label: str = "Scenario",
+    figsize: tuple[float, float] = (14, 5),
+    fontsize: int = 12,
+):
+    processed = outcomes.melt(
+        id_vars=["scenario", "surviving_shots"],
+        value_vars=["m=0", "m=1"],
+        var_name="Measured",
+        value_name="Count",
+    )
+    processed["Fraction"] = processed["Count"] / processed["surviving_shots"].clip(
+        lower=1
+    )
 
     plt.figure(figsize=figsize)
     ax = sns.barplot(
-        data=dataframe,
-        x=label,
+        data=processed,
+        x="scenario",
         y="Fraction",
         hue="Measured",
-        hue_order=[0, 1],
-        palette={1: "seagreen", 0: "indianred"},
+        hue_order=["m=0", "m=1"],
+        palette={"m=1": "seagreen", "m=0": "indianred"},
         edgecolor="black",
     )
+    ax.set_xlabel(label)
     ax.tick_params(axis="x", labelsize=fontsize)
     sns.move_legend(ax, "upper left", bbox_to_anchor=(1, 1))
 
@@ -94,4 +148,73 @@ def sample(
 
     ax.set_ylim(0, 1.075)
     plt.suptitle(title)
+    plt.show()
+
+
+def format_fraction(fraction: float) -> str:
+    percentage = 100 * fraction
+    label = f"{percentage:.2f}%"
+    if 0.0 < percentage < 0.01:
+        label = "> 0.00%"
+    return label
+
+
+def plot_expectation_values(
+    expectations: pd.DataFrame,
+    expected: Mapping[str, float],
+    title: str = "Sampled expectations",
+    label: str = "Scenario",
+    figsize: tuple[float, float] = (14, 5),
+    fontsize: int = 12,
+):
+    missing = expectations[["<X>", "<Y>", "<Z>"]].isna().any(axis=1)
+    if missing.any():
+        empty = ", ".join(
+            map(str, dict.fromkeys(expectations.loc[missing, "scenario"]))
+        )
+        raise ValueError(
+            f"No expectation values found scenario: {empty}. "
+            "Postselection discarded every shot, so there are no expectation values to plot; "
+            "increase shots or check the postselected detectors."
+        )
+
+    ideal = np.array([expected[pauli] for pauli in "XYZ"])
+    scenarios = list(dict.fromkeys(expectations["scenario"]))
+    fig, axes = plt.subplots(
+        len(scenarios), 1, figsize=figsize, squeeze=False, sharex=True
+    )
+
+    for ax, scenario in zip(axes[:, 0], scenarios):
+        rows = expectations[expectations["scenario"] == scenario].sort_values(
+            by="count", ascending=False
+        )
+        values = rows[["<X>", "<Y>", "<Z>"]].to_numpy()
+        counts = rows["count"].to_numpy()
+        fractions = counts / rows["surviving_shots"].to_numpy()
+
+        labels = [f"({x:+.3f}, {y:+.3f}, {z:+.3f})" for x, y, z in values]
+        colors = [
+            "seagreen" if np.allclose(v, ideal, atol=1e-6) else "indianred"
+            for v in values
+        ]
+
+        bars = ax.bar(labels, fractions, color=colors, edgecolor="black")
+        ax.bar_label(
+            bars,
+            labels=[format_fraction(f) for f in fractions],
+            padding=3,
+            fontsize=fontsize - 2,
+        )
+
+        ax.set_xlabel(
+            r"Expectations $[\langle X \rangle, \langle Y \rangle, \langle Z \rangle]$",
+            fontsize=fontsize,
+        )
+        ax.set_ylim(0.0, 1.075)
+        ax.set_ylabel("Fraction")
+        ax.set_title(scenario, fontsize=fontsize)
+        ax.tick_params(axis="x", labelsize=fontsize - 2)
+
+    fig.suptitle(title)
+    fig.tight_layout()
     plt.show()
