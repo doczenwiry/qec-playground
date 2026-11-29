@@ -24,7 +24,7 @@ import seaborn as sns
 from matplotlib.container import BarContainer
 from library.circuitry import Circuitry
 
-__all__ = ["sample_outcomes"]
+__all__ = ["plot_observable_outcomes", "plot_expectation_values", "sample_outcomes"]
 
 
 SEED = 42
@@ -181,10 +181,10 @@ def plot_expectation_values(
     ideal = np.array([expected[pauli] for pauli in "XYZ"])
     scenarios = list(dict.fromkeys(expectations["scenario"]))
     fig, axes = plt.subplots(
-        len(scenarios), 1, figsize=figsize, squeeze=False, sharex=True
+        1, len(scenarios), figsize=figsize, squeeze=False, sharex=True
     )
 
-    for ax, scenario in zip(axes[:, 0], scenarios):
+    for ax, scenario in zip(axes[0, :], scenarios):
         rows = expectations[expectations["scenario"] == scenario].sort_values(
             by="count", ascending=False
         )
@@ -192,7 +192,7 @@ def plot_expectation_values(
         counts = rows["count"].to_numpy()
         fractions = counts / rows["surviving_shots"].to_numpy()
 
-        labels = [f"({x:+.3f}, {y:+.3f}, {z:+.3f})" for x, y, z in values]
+        labels = [rf"$\mathtt{{{x:+.3f},\ {y:+.3f},\ {z:+.3f}}}$" for x, y, z in values]
         colors = [
             "seagreen" if np.allclose(v, ideal, atol=1e-6) else "indianred"
             for v in values
@@ -207,7 +207,7 @@ def plot_expectation_values(
         )
 
         ax.set_xlabel(
-            r"Expectations $[\langle X \rangle, \langle Y \rangle, \langle Z \rangle]$",
+            r"Expectations of $\langle X \rangle, \langle Y \rangle, \langle Z \rangle$",
             fontsize=fontsize,
         )
         ax.set_ylim(0.0, 1.075)

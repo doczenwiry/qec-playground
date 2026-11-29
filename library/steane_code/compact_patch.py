@@ -20,7 +20,8 @@ from typing import List, Optional
 
 import stim
 
-from library.circuitry import Circuitry, DetectorTag
+from library.circuitry import Circuitry
+from library.detector import DetectorTag
 from library.qubit_array import QubitArray
 from library.common import Pauli
 from library.utils.stim.noise import NOISELESS

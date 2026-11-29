@@ -12,7 +12,8 @@
 #   See the License for the specific language governing permissions and
 #   limitations under the License.
 
-from library.circuitry import Circuitry, DetectorTag
+from library.circuitry import Circuitry
+from library.detector import DetectorTag
 from library.common import Pauli
 from library.compact_junction_patch import JunctionPatch
 from library.qubit_array import QubitArray
@@ -68,6 +69,9 @@ class MagicStateCultivation:
         self.__expansion = ExpansionSurgery(self.qubits, self.source, self.target)
 
         self.__draw_neighbors = draw_neighbors
+
+    def is_inactive_source(self, location: tuple[float, float]) -> bool:
+        return self.__inactive_source(location)
 
     def get_polygons(self, opacity: float = 0.5):
         polygons = []

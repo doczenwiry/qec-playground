@@ -13,7 +13,6 @@
 #   limitations under the License.
 
 from collections import defaultdict
-from enum import auto, Flag
 from typing import Union, Iterable, Optional
 import logging
 
@@ -23,21 +22,9 @@ import clifft
 import stim
 from IPython.core.display import Markdown
 
+from library.detector import Detector, DetectorTag
 from library.qubit_array import QubitArray
 from library.utils.stim.noise import make_noisy, NOISELESS
-
-
-class DetectorTag(Flag):
-    DEFAULT = 0
-    DECODED = auto()
-    POSTSELECTED = auto()
-    COMPLEMENTARY_GAP = auto()
-
-    @property
-    def text(self) -> str:
-        return ",".join(
-            (member.name or "").lower().replace("_", "-") for member in self
-        )
 
 
 class Circuitry:
@@ -50,8 +37,7 @@ class Circuitry:
         self.__polygon_qubits: set[int] = set()
         self.__num_cnots = 0
         self.__num_measurements = 0
-        self.__num_detectors = 0
-        self.__detector_tags: list[DetectorTag] = list()
+        self.__detectors: list[Detector] = []
         self.__polygons: dict[int, list[str]] = defaultdict(list)
 
         for location, qubit in self.__physical_qubits.qubits.items():
@@ -182,31 +168,17 @@ class Circuitry:
         )
 
     @property
-    def postselection_mask(self):
-        return [DetectorTag.POSTSELECTED in tags for tags in self.__detector_tags]
+    def detectors(self) -> tuple[Detector, ...]:
+        return tuple(self.__detectors)
 
     @property
-    def decoded_detectors(self):
-        return np.flatnonzero(
-            np.asarray(
-                [
-                    DetectorTag.COMPLEMENTARY_GAP in tags
-                    for tags in self.__detector_tags
-                ],
-                dtype=bool,
-            )
-        )
+    def postselection_mask(self):
+        return [detector.is_postselected for detector in self.__detectors]
 
     @property
     def complementary_gap_detectors(self):
         return np.flatnonzero(
-            np.asarray(
-                [
-                    DetectorTag.COMPLEMENTARY_GAP in tags
-                    for tags in self.__detector_tags
-                ],
-                dtype=bool,
-            )
+            [detector.is_complementary_gap for detector in self.__detectors]
         )
 
     def missing_detectors(self, unknown_input: bool = False) -> list:
@@ -254,7 +226,7 @@ class Circuitry:
 
     @property
     def num_detectors(self):
-        return self.__num_detectors
+        return len(self.__detectors)
 
     def __len__(self):
         return len(self.__circuit)
@@ -324,7 +296,9 @@ class Circuitry:
                 map(self.__physical_qubits.retrieve_target_rec, labels),
                 tag=tags.text,
             )
-            self.__detector_tags.append(tags)
+            self.__detectors.append(
+                Detector(len(self.__detectors), tuple(labels), tags)
+            )
             return True
         logging.warning(f"Requested some unrecorded measurement [request:{labels}]")
         for label in labels:
@@ -369,8 +343,6 @@ class Circuitry:
         match name:
             case "CX":
                 self.__num_cnots += sum(1 for _ in targets) // 2
-            case "DETECTOR":
-                self.__num_detectors += 1
             case "M" | "MR" | "MX" | "MRX" | "MY" | "MRY" | "MZ" | "MRZ" | "MPP":
                 self.__num_measurements += (
                     1 if name == "MPP" else sum(1 for _ in targets)

@@ -19,7 +19,8 @@ import logging
 
 import stim  # type: ignore[import-untyped]
 
-from library.circuitry import Circuitry, DetectorTag
+from library.circuitry import Circuitry
+from library.detector import DetectorTag
 from library.common import Pauli
 from library.qubit_array import QubitArray
 from library.utils.stim.noise import NOISELESS
@@ -551,7 +552,8 @@ class SurfaceCodePatch:
         moment: Optional[int] = None,
         prefix: str = "SFC",
         noiseless: bool = True,
-        corrections: Iterable[str] = (),
+        x_corrections: Iterable[str] = (),
+        z_corrections: Iterable[str] = (),
         offset: int = 0,
         expectations: bool = False,
     ):
@@ -564,7 +566,8 @@ class SurfaceCodePatch:
                     moment,
                     prefix,
                     noiseless,
-                    corrections,
+                    x_corrections,
+                    z_corrections,
                     offset,
                     expectations,
                 )
@@ -594,7 +597,21 @@ class SurfaceCodePatch:
                 )
             elif moment == decoding_moments - 3:
                 circuitry.append("CX", [extra_x, extra_z], tag=measurement_tag)
-                for label in corrections:
+                for label in x_corrections:
+                    circuitry.append(
+                        "CX",
+                        [self.__physical_qubits.retrieve_target_rec(label), extra_x],
+                        tag=measurement_tag,
+                    )
+                for label in z_corrections:
+                    circuitry.append(
+                        "CZ",
+                        [self.__physical_qubits.retrieve_target_rec(label), extra_x],
+                        tag=measurement_tag,
+                    )
+            elif moment == decoding_moments - 3:
+                circuitry.append("CX", [extra_x, extra_z], tag=measurement_tag)
+                for label in x_corrections:
                     circuitry.append(
                         "CX",
                         [self.__physical_qubits.retrieve_target_rec(label), extra_x],
@@ -602,7 +619,9 @@ class SurfaceCodePatch:
                     )
             elif moment == decoding_moments - 2:
                 if expectations:
-                    circuitry.append("I", [extra_x], tag="expectations:XYZ")
+                    circuitry.append(
+                        "I", [extra_x], tag=f"{NOISELESS},expectations:XYZ"
+                    )
                 decode_tag = f"{(NOISELESS + ',') if noiseless else ''}proxy:T_DAG"
                 circuitry.append("S_DAG", extra_x, tag=decode_tag)
             elif moment == decoding_moments - 1:

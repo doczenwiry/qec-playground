@@ -14,7 +14,8 @@
 
 import itertools
 
-from library.circuitry import Circuitry, DetectorTag
+from library.circuitry import Circuitry
+from library.detector import DetectorTag
 from library.surface_code.patch import SurfaceCodePatch
 from library.qubit_array import QubitArray
 
