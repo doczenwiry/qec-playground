@@ -20,6 +20,7 @@ import numpy as np
 import pymatching  # type: ignore[import-untyped]
 import stim  # type: ignore[import-untyped]
 
+from library.core.common import Pauli
 from library.core.circuitry import Circuitry
 
 __all__ = ["Decoder"]
@@ -32,6 +33,7 @@ class Decoder:
 
     @staticmethod
     def build(circuitry: Circuitry) -> Optional[Decoder]:
+        bases = [detector.basis for detector in circuitry.detectors]
         postselected = np.asarray(circuitry.postselection_mask, dtype=bool)
         decoding_detectors = np.flatnonzero(~postselected)
 
@@ -61,7 +63,9 @@ class Decoder:
                         _add_component(
                             matching,
                             [mapping[d] for d in detectors],
-                            observables,
+                            _split_observable(
+                                observables, {bases[d] for d in detectors}
+                            ),
                             probability,
                         )
 
@@ -71,6 +75,28 @@ class Decoder:
             decoder = Decoder(matching, decoding_detectors)
 
         return decoder
+
+    def decode(self, detection_events: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Per shot, the predicted X-bar (a_hat) and Z-bar (b_hat) corrections."""
+        predictions = self.matching.decode_batch(detection_events[:, self.detectors])
+        hats = np.zeros((len(detection_events), 2), dtype=np.uint8)
+        hats[:, : predictions.shape[1]] = predictions
+        return hats[:, 1], hats[:, 0]
+
+
+def _split_observable(observables: set[int], bases: set[Optional[Pauli]]) -> set[int]:
+    """Relabel a flip of L0 as its Z-bar (fault id 0) or X-bar (fault id 1) component."""
+    split: set[int] = set()
+    if len(observables) % 2 == 1:
+        if bases == {Pauli.X}:
+            split = {0}
+        elif bases == {Pauli.Z}:
+            split = {1}
+        else:
+            raise ValueError(
+                f"Observable-flipping component with detector bases {bases}."
+            )
+    return split
 
 
 def _split_components(
