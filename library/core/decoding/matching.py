@@ -14,11 +14,10 @@
 
 from dataclasses import dataclass
 
-from typing import Optional, cast
+from typing import Optional, cast, override
 
 import numpy as np
 import pymatching  # type: ignore[import-untyped]
-from typing_extensions import override
 
 from library.core.common import Pauli
 from library.core.circuitry import Circuitry
@@ -33,8 +32,8 @@ class MatchingDecoder(AbstractDecoder):
     graph: pymatching.Matching
     decoded_detectors: np.ndarray
 
-    @staticmethod
     @override
+    @staticmethod
     def build(circuitry: Circuitry, observable: Pauli) -> Optional[MatchingDecoder]:
         if observable not in (Pauli.X, Pauli.Z):
             raise ValueError("Can only build Decoder for Pauli X or Z observables.")
@@ -87,7 +86,7 @@ class MatchingDecoder(AbstractDecoder):
 
     @override
     def decode(self, detection_events: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """Per shot, the predicted flip of this decoder's logical observable and its confidence."""
+        """Per shot, the predicted flip of this decoder's logical observable and a cretinous confidence."""
         predictions = cast(
             np.ndarray,
             self.graph.decode_batch(detection_events[:, self.decoded_detectors]),

@@ -47,14 +47,15 @@ def sample_outcomes(
     replace_proxies: bool = False,
     seed: int = SEED,
     decoder_type: Optional[type[AbstractDecoder]] = None,
+    gap_threshold: float = 0.0,
 ) -> pd.DataFrame:
     if isinstance(scenarios, Circuitry):
         scenarios = {"circuit": scenarios}
 
-    decoders: dict[Pauli, AbstractDecoder] = {}
-
     records: list[dict] = []
     for scenario, circuit in scenarios.items():
+        decoders: dict[Pauli, AbstractDecoder] = {}
+
         if decoder_type is not None:
             for observable in (Pauli.X, Pauli.Z):
                 decoder = decoder_type.build(circuit, observable)
@@ -86,13 +87,12 @@ def sample_outcomes(
 
             assert results.passed_shots is not None
             assert results.observable_ones is not None
-            surviving_shots += int(results.passed_shots)
-            observed_1s += int(results.observable_ones[0])
 
             n = int(results.passed_shots)
             flips: dict[Pauli, np.ndarray] = {
                 basis: np.zeros(n, dtype=np.uint8) for basis in (Pauli.X, Pauli.Z)
             }
+            accepted = np.ones(n, dtype=bool)
             confidences: dict[Pauli, np.ndarray] = {}
             if decoder_type is not None:
                 detection_events = np.unpackbits(
@@ -107,29 +107,36 @@ def sample_outcomes(
                         detection_events
                     )
 
-                if expectation_probes:
-                    expectation_values = np.round(results.exp_vals[:, :3], 6) + 0.0
-                else:
-                    expectation_values = np.full((len(flips[Pauli.X]), 3), np.nan)
+            if expectation_probes:
+                expectation_values = np.round(results.exp_vals[:, :3], 6) + 0.0
+            else:
+                expectation_values = np.full((len(flips[Pauli.X]), 3), np.nan)
 
-                keys = np.column_stack(
-                    [expectation_values, flips[Pauli.Z], flips[Pauli.X]]
+            for gaps in confidences.values():
+                accepted &= gaps >= gap_threshold
+
+            keys = np.column_stack(
+                [expectation_values, flips[Pauli.Z], flips[Pauli.X]]
+            )[accepted]
+            unique_values, counts = np.unique(keys, axis=0, return_counts=True)
+
+            for (x, y, z, xp, zp), cnt in zip(unique_values, counts):
+                quintuplet: tuple[float, float, float, int, int] = (
+                    np.nan if np.isnan(x) else float(x),
+                    np.nan if np.isnan(y) else float(y),
+                    np.nan if np.isnan(z) else float(z),
+                    int(xp),
+                    int(zp),
                 )
-                unique_values, counts = np.unique(keys, axis=0, return_counts=True)
+                counters[quintuplet] += int(cnt)
 
-                for (x, y, z, xp, zp), cnt in zip(unique_values, counts):
-                    quintuplet: tuple[float, float, float, int, int] = (
-                        np.nan if np.isnan(x) else float(x),
-                        np.nan if np.isnan(y) else float(y),
-                        np.nan if np.isnan(z) else float(z),
-                        int(xp),
-                        int(zp),
-                    )
-                    counters[quintuplet] += int(cnt)
+            observables = np.unpackbits(results.observables, axis=1, bitorder="little")[
+                :, 0
+            ]
+            surviving_shots += int(accepted.sum())
+            observed_1s += int(observables[accepted].sum())
 
-                del unique_values
-
-            del results
+            del results, unique_values
 
         if not counters:
             counters[(np.nan, np.nan, np.nan, 0, 0)] = 0
