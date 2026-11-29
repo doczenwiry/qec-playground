@@ -21,7 +21,7 @@ import pymatching  # type: ignore[import-untyped]
 
 from library.core.common import Pauli
 from library.core.circuitry import Circuitry
-from library.core.decoding.abstract_decoder import AbstractDecoder
+from library.core.decoders.abstract_decoder import AbstractDecoder
 
 __all__ = ["MatchingDecoder"]
 

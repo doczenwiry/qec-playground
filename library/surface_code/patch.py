@@ -555,7 +555,7 @@ class SurfaceCodePatch:
         x_corrections: Iterable[str] = (),
         z_corrections: Iterable[str] = (),
         offset: int = 0,
-        expectations: bool = False,
+        expectation_probes: bool = False,
     ):
         """Append a noiseless measurement of an S-phase (with T-phase tag) from this Surface Code."""
         decoding_moments = self.distance + 4
@@ -569,7 +569,7 @@ class SurfaceCodePatch:
                     x_corrections,
                     z_corrections,
                     offset,
-                    expectations,
+                    expectation_probes,
                 )
                 circuitry.append_tick(tag=NOISELESS)
         else:
@@ -618,7 +618,7 @@ class SurfaceCodePatch:
                         tag=measurement_tag,
                     )
             elif moment == decoding_moments - 2:
-                if expectations:
+                if expectation_probes:
                     circuitry.append(
                         "I", [extra_x], tag=f"{NOISELESS},expectations:XYZ"
                     )

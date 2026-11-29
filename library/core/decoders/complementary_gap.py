@@ -20,7 +20,7 @@ import numpy as np
 import pymatching  # type: ignore[import-untyped]
 
 from library.core.common import Pauli
-from library.core.decoding.abstract_decoder import AbstractDecoder
+from library.core.decoders.abstract_decoder import AbstractDecoder
 from library.core.circuitry import Circuitry
 
 __all__ = ["ComplementaryGapDecoder"]

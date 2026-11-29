@@ -14,7 +14,7 @@
 
 import logging
 from collections import Counter
-from typing import Union, cast, Mapping, Optional
+from typing import Union, cast, Mapping, Optional, Sequence
 
 import clifft
 import matplotlib.pyplot as plt
@@ -26,10 +26,11 @@ from matplotlib.colors import to_rgba
 
 from library.core.common import Pauli
 from library.core.circuitry import Circuitry
-from library.core.decoding.matching import AbstractDecoder
+from library.core.decoders.matching import AbstractDecoder
 
 __all__ = [
     "plot_observable_outcomes",
+    "plot_decoder_predictions",
     "plot_expectation_values",
     "plot_decoder_accuracy",
     "sample_outcomes",
@@ -323,6 +324,7 @@ def plot_decoder_predictions(
 def plot_decoder_accuracy(
     outcomes: pd.DataFrame,
     expected: Mapping[str, float],
+    possibilities: Optional[Sequence[tuple[float, float, float]]] = None,
     title: str = "Expectations against decoder predictions",
     figsize: tuple[float, float] = (14, 5),
     fontsize: int = 12,
@@ -353,10 +355,20 @@ def plot_decoder_accuracy(
                     column = j
             return column
 
-        order = sorted(
-            table.index, key=lambda t: (fixing_column(t), -table.loc[t].sum())
-        )
-        table = table.loc[order]
+        if possibilities is not None:
+            requested = [tuple(round(v, 6) + 0.0 for v in t) for t in possibilities]
+            others = [t for t in table.index if t not in requested]
+            others.sort(key=lambda t: -table.loc[t].sum())
+            order = requested + others
+            table = table.reindex(
+                index=pd.MultiIndex.from_tuples(order, names=table.index.names),
+                fill_value=0,
+            )
+        else:
+            order = sorted(
+                table.index, key=lambda t: (fixing_column(t), -table.loc[t].sum())
+            )
+            table = table.loc[order]
 
         fractions = table.to_numpy() / surviving
         triplets = np.array(list(table.index), dtype=float)

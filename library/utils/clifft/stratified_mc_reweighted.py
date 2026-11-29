@@ -13,7 +13,7 @@
 #   limitations under the License.
 
 import os
-from typing import Optional
+from typing import Optional, Mapping
 
 import clifft
 import numpy as np
@@ -22,10 +22,16 @@ import time
 
 from scipy.stats import binom
 
+from library.core.common import Pauli
+from library.core.decoders.abstract_decoder import AbstractDecoder
 from library.core.circuitry import Circuitry
-from library.core.decoding.complementary_gap import ComplementaryGapDecoder
+from library.utils.clifft.evaluators.abstract_result_evaluator import (
+    AbstractResultEvaluator,
+)
 
 __all__ = ["compute_ler_curves"]
+
+from library.utils.clifft.evaluators.expectation_evaluator import ProbeEvaluator
 
 SEED = 42
 
@@ -37,7 +43,7 @@ def _compute_stratum_data(
     shots_per_stratum: float,
     batch_count: Optional[int] = None,
     max_errors: Optional[int] = None,
-    decoder: Optional[ComplementaryGapDecoder] = None,
+    evaluator: Optional[AbstractResultEvaluator] = None,
 ) -> pandas.DataFrame:
     strata = pandas.DataFrame(
         {
@@ -86,7 +92,7 @@ def _compute_stratum_data(
                 threads=workers,
                 shots=int(batch_size),
                 k=k,
-                keep_records=decoder is not None,
+                keep_records=evaluator is not None,
             )
 
             # Ensure that the sampling produced valid results.
@@ -99,11 +105,10 @@ def _compute_stratum_data(
             discarded_shots += result.discards
             surviving_shots += result.passed_shots
 
-            if decoder is not None:
-                predictions, survived = decoder.decode(result.detectors)
-                errors = np.any(predictions != result.observables, axis=1)
-                logical_errors += int((errors & survived).sum())
-                rejected = int((~survived).sum())
+            if evaluator is not None:
+                errors, accepted = evaluator.evaluate(result)
+                logical_errors += int((errors & accepted).sum())
+                rejected = int((~accepted).sum())
                 surviving_shots -= rejected
                 discarded_shots += rejected
             else:
@@ -149,6 +154,8 @@ def compute_ler_curves(
     workers: Optional[int] = None,
     exclude: Optional[list[str]] = None,
     replace_proxies: bool = False,
+    decoder_type: Optional[type[AbstractDecoder]] = None,
+    expected: Optional[Mapping[str, float]] = None,
 ) -> tuple[dict[str, pandas.DataFrame], dict[str, pandas.DataFrame]]:
     """Computes the PER/LER curves using Stratified Monte Carlo Sampling."""
     if exclude is None:
@@ -173,12 +180,30 @@ def compute_ler_curves(
             deterministic=True,
         )
 
+        # Prepare the specific evaluator strategy for the shots
+        evaluator: Optional[AbstractResultEvaluator] = None
+        if decoder_type is not None:
+            if expected is None:
+                raise ValueError(
+                    "Decoding against the probes needs the expected X/Y/Z expectations."
+                )
+            decoders: dict[Pauli, AbstractDecoder] = {}
+            for observable in (Pauli.X, Pauli.Z):
+                built = decoder_type.build(circuitry, observable)
+                if built is not None:
+                    decoders[observable] = built
+            evaluator = ProbeEvaluator(
+                decoders=decoders,
+                expected=np.array([expected[p] for p in "XYZ"]),
+                gap_threshold=gap_threshold,
+            )
+
         start = time.monotonic()
         print(f"Computing Conditional Error Rates for {scenario} ...")
         strata = _compute_stratum_data(
             program,
             workers=workers,
-            decoder=ComplementaryGapDecoder.build(circuitry, threshold=gap_threshold),
+            evaluator=evaluator,
             strata_count=strata_count,
             shots_per_stratum=shots_per_stratum,
             max_errors=max_errors,
