@@ -14,19 +14,20 @@
 
 import logging
 from collections import Counter
-from typing import Union, cast, Mapping, Optional, Sequence
+from typing import cast, Mapping, Optional, Sequence
 
 import clifft
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import seaborn as sns
+import stim
 from matplotlib.container import BarContainer
 from matplotlib.colors import to_rgba
 
 from library.core.common import Pauli
-from library.core.circuitry import Circuitry
-from library.core.decoders.matching import AbstractDecoder
+from library.core.decoders.abstract_decoder import AbstractDecoder
+from library.core.processing import StimConversion
 
 __all__ = [
     "plot_observable_outcomes",
@@ -41,7 +42,7 @@ SEED = 42
 
 
 def sample_outcomes(
-    scenarios: Union[Circuitry, dict[str, Circuitry]],
+    scenarios: dict[str, stim.Circuit],
     physical_error_rate: float = 0.0,
     shots=1e6,
     chunk: float = 1e6,
@@ -50,9 +51,6 @@ def sample_outcomes(
     decoder_type: Optional[type[AbstractDecoder]] = None,
     gap_threshold: float = 0.0,
 ) -> pd.DataFrame:
-    if isinstance(scenarios, Circuitry):
-        scenarios = {"circuit": scenarios}
-
     records: list[dict] = []
     for scenario, circuit in scenarios.items():
         decoders: dict[Pauli, AbstractDecoder] = {}
@@ -63,8 +61,8 @@ def sample_outcomes(
                 if decoder is not None:
                     decoders[observable] = decoder
 
-        program = circuit.as_clifft(
-            per=physical_error_rate, replace_proxies=replace_proxies
+        program = StimConversion.to_clifft(
+            circuit, per=physical_error_rate, replace_proxies=replace_proxies
         )
 
         expectation_probes = program.num_exp_vals == 3

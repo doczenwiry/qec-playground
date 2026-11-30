@@ -16,15 +16,14 @@ from collections import defaultdict
 from typing import Union, Iterable, Optional
 import logging
 
-import itertools
 import numpy as np
 import clifft
 import stim
 from IPython.core.display import Markdown
 
 from library.core.detector import Detector, DetectorTag
+from library.core.processing import StimConversion, NOISELESS
 from library.core.qubit_array import QubitArray
-from library.utils.stim.noise import make_noisy, NOISELESS
 
 
 class Circuitry:
@@ -33,10 +32,7 @@ class Circuitry:
     def __init__(self, qubits: QubitArray, opacity: float = 0.0):
         self.__physical_qubits = qubits
         self.__circuit: stim.Circuit = stim.Circuit()
-        self.__used_qubits: set[int] = set()
         self.__polygon_qubits: set[int] = set()
-        self.__num_cnots = 0
-        self.__num_measurements = 0
         self.__detectors: list[Detector] = []
         self.__polygons: dict[int, list[str]] = defaultdict(list)
 
@@ -53,35 +49,11 @@ class Circuitry:
 
     @property
     def used_qubits(self):
-        return self.__used_qubits
+        return StimConversion.used_qubits(self.__circuit)
 
-    def _as_noisy_stim(
-        self,
-        per: Optional[float] = None,
-        keep_polygon_coords: bool = True,
-    ) -> tuple[stim.Circuit, list[int]]:
-        return make_noisy(
-            self.__circuit,
-            self.__used_qubits,
-            self.__polygon_qubits,
-            per,
-            keep_polygon_coords,
-        )
-
-    @staticmethod
-    def _as_stripped_stim(circuit: stim.Circuit) -> stim.Circuit:
-        stripped = stim.Circuit()
-
-        for instruction in circuit.flattened():
-            stripped.append(
-                stim.CircuitInstruction(
-                    instruction.name,
-                    instruction.targets_copy(),
-                    instruction.gate_args_copy(),
-                )
-            )
-
-        return stripped
+    @property
+    def circuit(self) -> stim.Circuit:
+        return self.__circuit.copy()
 
     def as_text(
         self,
@@ -92,51 +64,17 @@ class Circuitry:
         keep_tags: bool = True,
     ) -> str:
         probes = replace_proxies if expectation_probes is None else expectation_probes
-        noisy, offsets = self._as_noisy_stim(per, keep_polygon_coords=keep_polygons)
-        circuit, mapping = self.compact_qubits(
-            noisy,
-            extra=self.__polygon_qubits if keep_polygons else {},
+        circuit, offsets, mapping = StimConversion.prepare(
+            self.__circuit,
+            per,
+            polygon_qubits=self.__polygon_qubits if keep_polygons else (),
         )
-
-        text = []
-        for instruction in circuit.flattened():
-            line = str(
-                stim.CircuitInstruction(
-                    instruction.name,
-                    instruction.targets_copy(),
-                    instruction.gate_args_copy(),
-                    tag=instruction.tag if keep_tags else "",
-                )
-            )
-
-            proxied = 0
-            expected = 0
-            for tag in instruction.tag.split(","):
-                if replace_proxies and tag.startswith("proxy:"):
-                    if proxied != 0:
-                        raise ValueError(
-                            "An instruction should have at most a single proxy tag."
-                        )
-                    line = tag[6:] + line[len(instruction.name) :]
-                    proxied += 1
-                elif (
-                    tag.startswith("expectations:")
-                    and instruction.name == "I"
-                    and probes
-                ):
-                    if expected != 0:
-                        raise ValueError(
-                            "An instruction should have at most a single expectation tag."
-                        )
-                    line = "EXP_VAL " + " ".join(
-                        f"{pauli}{qubit}"
-                        for pauli, qubit in itertools.product(
-                            tag[13:],
-                            [target.value for target in instruction.targets_copy()],
-                        )
-                    )
-                    expected += 1
-            text.append(line)
+        text = StimConversion.render_lines(
+            circuit,
+            replace_proxies=replace_proxies,
+            expectation_probes=probes,
+            keep_tags=keep_tags,
+        )
 
         if keep_polygons:
             text = [
@@ -159,16 +97,11 @@ class Circuitry:
         per: Optional[float] = None,
         deterministic: bool = False,
     ) -> clifft.Program:
-        return clifft.compile(
-            self.as_text(
-                per=per,
-                replace_proxies=replace_proxies,
-                expectation_probes=True,
-                keep_tags=False,
-                keep_polygons=False,
-            ),
-            postselection_mask=[int(flag) for flag in self.postselection_mask],
-            normalize_syndromes=deterministic,
+        return StimConversion.to_clifft(
+            self.__circuit,
+            per=per,
+            replace_proxies=replace_proxies,
+            deterministic=deterministic,
         )
 
     @property
@@ -217,16 +150,8 @@ class Circuitry:
         return lines
 
     @property
-    def num_qubits(self):
-        return len(self.__used_qubits)
-
-    @property
-    def num_cnots(self):
-        return self.__num_cnots
-
-    @property
-    def num_measurements(self):
-        return self.__num_measurements
+    def num_qubits(self) -> int:
+        return len(self.used_qubits)
 
     @property
     def num_detectors(self):
@@ -243,10 +168,10 @@ class Circuitry:
         location: str = "https://algassert.com/crumble.html",
         marks: Optional[list[tuple[int, dict[int, str], int]]] = None,
     ) -> Markdown:
-        circuit, offsets = self._as_noisy_stim()
-        compact, mapping = self.compact_qubits(circuit, extra=self.__polygon_qubits)
-        stripped = Circuitry._as_stripped_stim(compact)
-        lines = str(stripped).splitlines()
+        compact, offsets, mapping = StimConversion.prepare(
+            self.__circuit, polygon_qubits=self.__polygon_qubits
+        )
+        lines = StimConversion.render_lines(compact, keep_tags=False)
 
         if marks:
             for op_idx, pauli, mk_idx in sorted(
@@ -258,11 +183,7 @@ class Circuitry:
         elif polygons:
             lines = self.__insert_polygons(lines, offsets, mapping, spacing=spacing)
 
-        complete_url = (
-            location
-            + "#circuit="
-            + ";".join(lines).replace(" ", "_").replace(f"[{NOISELESS}]", "")
-        )
+        complete_url = location + "#circuit=" + ";".join(lines).replace(" ", "_")
 
         return Markdown(f"[Open in Crumble ({label})]({complete_url})")
 
@@ -302,15 +223,16 @@ class Circuitry:
             coordinates = (
                 None if location is None else (*location, self.__circuit.num_ticks)
             )
+            detector = Detector(len(self.__detectors), tuple(labels), tags)
             self.append(
                 "DETECTOR",
                 map(self.__physical_qubits.retrieve_target_rec, labels),
                 coordinates,
-                tag=tags.text,
+                tag=",".join(
+                    filter(None, [tags.text, StimConversion.basis_tag(detector.basis)])
+                ),
             )
-            self.__detectors.append(
-                Detector(len(self.__detectors), tuple(labels), tags)
-            )
+            self.__detectors.append(detector)
         else:
             logging.warning(f"Requested some unrecorded measurement [request:{labels}]")
             for label in labels:
@@ -346,29 +268,7 @@ class Circuitry:
         self.append_tick(tag=tag)
 
     def append_tick(self, tag: str = ""):
-        if isinstance(self.__circuit, stim.Circuit):
-            self.__circuit.append("TICK", tag=tag)
-
-    def __update_internal_counters(
-        self, name: str, targets: list[Union[int, stim.GateTarget, stim.PauliString]]
-    ):
-        match name:
-            case "CX":
-                self.__num_cnots += sum(1 for _ in targets) // 2
-            case "M" | "MR" | "MX" | "MRX" | "MY" | "MRY" | "MZ" | "MRZ" | "MPP":
-                self.__num_measurements += (
-                    1 if name == "MPP" else sum(1 for _ in targets)
-                )
-        if name not in ("QUBIT_COORDS", "DETECTOR", "OBSERVABLE_INCLUDE"):
-            for target in targets:
-                if isinstance(target, int):
-                    self.__used_qubits.add(target)
-                elif isinstance(target, stim.GateTarget):
-                    self.__used_qubits.add(target.value)
-                elif isinstance(target, stim.PauliString):
-                    self.__used_qubits.update(target.pauli_indices())
-                else:
-                    raise ValueError(f"Target is unacceptable [{target}].")
+        self.__circuit.append("TICK", [], tag=tag)
 
     def append(
         self,
@@ -384,7 +284,6 @@ class Circuitry:
     ):
         targets = list(targets) if isinstance(targets, Iterable) else [targets]
 
-        self.__update_internal_counters(name, targets)
         self.__circuit.append(name, targets, arg, tag=tag)
 
     def detectors_report(self, open_boundaries: bool = False):
@@ -413,48 +312,6 @@ class Circuitry:
                 )
             )
             print(f">> Detector : {records}")
-
-    @staticmethod
-    def _remap_target(t: stim.GateTarget, mapping: dict[int, int]) -> stim.GateTarget:
-        remapped = t
-        if t.is_x_target:
-            remapped = stim.target_x(mapping[t.value], t.is_inverted_result_target)
-        elif t.is_y_target:
-            remapped = stim.target_y(mapping[t.value], t.is_inverted_result_target)
-        elif t.is_z_target:
-            remapped = stim.target_z(mapping[t.value], t.is_inverted_result_target)
-        elif t.is_qubit_target:
-            remapped = stim.GateTarget(
-                stim.target_inv(mapping[t.value])
-                if t.is_inverted_result_target
-                else mapping[t.value]
-            )
-        return remapped
-
-    def compact_qubits(
-        self, circuit: stim.Circuit, extra: Iterable[int] = ()
-    ) -> tuple[stim.Circuit, dict[int, int]]:
-        used = sorted(
-            {
-                t.value
-                for ins in circuit.flattened()
-                for t in ins.targets_copy()
-                if t.is_qubit_target or t.is_x_target or t.is_y_target or t.is_z_target
-            }
-            | set(extra)
-        )
-        mapping = {q: i for i, q in enumerate(used)}
-        compact = stim.Circuit()
-        for ins in circuit.flattened():
-            compact.append(
-                stim.CircuitInstruction(
-                    ins.name,
-                    [self._remap_target(t, mapping) for t in ins.targets_copy()],
-                    ins.gate_args_copy(),
-                    tag=ins.tag,
-                )
-            )
-        return compact, mapping
 
     def __str__(self):
         return str(self.__circuit)

@@ -20,11 +20,12 @@ import numpy as np
 import pandas
 import time
 
+import stim
 from scipy.stats import binom
 
 from library.core.common import Pauli
 from library.core.decoders.abstract_decoder import AbstractDecoder
-from library.core.circuitry import Circuitry
+from library.core.processing import StimConversion
 from library.utils.clifft.evaluators.abstract_result_evaluator import (
     AbstractResultEvaluator,
 )
@@ -143,7 +144,7 @@ def _compute_stratum_data(
 # cfr. https://unitaryfoundation.github.io/clifft/stable/guide/importance-sampling/
 # cfr. https://unitaryfoundation.github.io/clifft/stable/guide/importance-sampling-tutorial/
 def compute_ler_curves(
-    scenarios: dict[str, Circuitry],
+    scenarios: dict[str, stim.Circuit],
     shots_per_stratum: float = 1e6,
     batch_count: Optional[int] = None,
     max_errors: Optional[int] = None,
@@ -168,12 +169,13 @@ def compute_ler_curves(
 
     results_ler: dict[str, pandas.DataFrame] = {}
     results_cer: dict[str, pandas.DataFrame] = {}
-    for index, (scenario, circuitry) in enumerate(scenarios.items()):
+    for index, (scenario, circuit) in enumerate(scenarios.items()):
         if scenario in exclude:
             continue
 
         # Compile the Clifft program to compute the Conditional Error Rates.
-        program = circuitry.as_clifft(
+        program = StimConversion.to_clifft(
+            circuit,
             per=float(0.001),
             replace_proxies=replace_proxies,
             deterministic=True,
@@ -188,7 +190,7 @@ def compute_ler_curves(
                 )
             decoders: dict[Pauli, AbstractDecoder] = {}
             for observable in (Pauli.X, Pauli.Z):
-                built = decoder_type.build(circuitry, observable)
+                built = decoder_type.build(circuit, observable)
                 if built is not None:
                     decoders[observable] = built
             if program.num_exp_vals == 3:

@@ -18,7 +18,6 @@ from typing import Optional
 import numpy as np
 import stim
 
-from library.core.circuitry import Circuitry
 from library.core.common import Pauli
 
 __all__ = ["AbstractDecoder"]
@@ -27,7 +26,7 @@ __all__ = ["AbstractDecoder"]
 class AbstractDecoder(ABC):
     @staticmethod
     @abstractmethod
-    def build(circuitry: Circuitry, observable: Pauli) -> Optional[AbstractDecoder]:
+    def build(circuit: stim.Circuit, observable: Pauli) -> Optional[AbstractDecoder]:
         pass
 
     @abstractmethod

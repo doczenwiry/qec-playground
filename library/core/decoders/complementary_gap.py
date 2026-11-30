@@ -18,10 +18,11 @@ from typing import Optional, override
 import logging
 import numpy as np
 import pymatching  # type: ignore[import-untyped]
+import stim
 
 from library.core.common import Pauli
 from library.core.decoders.abstract_decoder import AbstractDecoder
-from library.core.circuitry import Circuitry
+from library.core.processing import StimConversion
 
 __all__ = ["ComplementaryGapDecoder"]
 
@@ -37,18 +38,18 @@ class ComplementaryGapDecoder(AbstractDecoder):
     @override
     @staticmethod
     def build(
-        circuitry: Circuitry, observable: Pauli
+        circuit: stim.Circuit, observable: Pauli
     ) -> Optional[ComplementaryGapDecoder]:
         if observable not in (Pauli.X, Pauli.Z):
             raise ValueError("Can only build Decoder for Pauli X or Z observables.")
 
         # Only keep the detectors that contribute to the ComplementaryGap computation.
-        in_gap = np.zeros(circuitry.num_detectors, dtype=bool)
-        in_gap[circuitry.complementary_gap_detectors] = True
+        detectors = StimConversion.parse_detectors(circuit)
+        in_gap = np.array([d.is_complementary_gap for d in detectors], dtype=bool)
         decoded_detectors = np.array(
             [
                 d.index
-                for d in circuitry.detectors
+                for d in detectors
                 if d.is_complementary_gap and d.basis == observable
             ],
             dtype=int,
@@ -58,7 +59,7 @@ class ComplementaryGapDecoder(AbstractDecoder):
         if len(decoded_detectors) > 0:
             mapping = {int(old): new for new, old in enumerate(decoded_detectors)}
             observable_node = len(decoded_detectors)
-            dem = circuitry.as_stim(per=1e-3, keep_polygons=False).detector_error_model(
+            dem = StimConversion.to_stim(circuit, per=1e-3).detector_error_model(
                 decompose_errors=True, ignore_decomposition_failures=True
             )
             graph = pymatching.Matching()

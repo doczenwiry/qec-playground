@@ -18,10 +18,11 @@ from typing import Optional, cast, override
 
 import numpy as np
 import pymatching  # type: ignore[import-untyped]
+import stim
 
 from library.core.common import Pauli
-from library.core.circuitry import Circuitry
 from library.core.decoders.abstract_decoder import AbstractDecoder
+from library.core.processing import StimConversion
 
 __all__ = ["MatchingDecoder"]
 
@@ -34,15 +35,16 @@ class MatchingDecoder(AbstractDecoder):
 
     @override
     @staticmethod
-    def build(circuitry: Circuitry, observable: Pauli) -> Optional[MatchingDecoder]:
+    def build(circuit: stim.Circuit, observable: Pauli) -> Optional[MatchingDecoder]:
         if observable not in (Pauli.X, Pauli.Z):
             raise ValueError("Can only build Decoder for Pauli X or Z observables.")
 
-        postselected = np.asarray(circuitry.postselection_mask, dtype=bool)
+        detectors = StimConversion.parse_detectors(circuit)
+        postselected = np.array([d.is_postselected for d in detectors], dtype=bool)
         decoded_detectors = np.array(
             [
                 detector.index
-                for detector in circuitry.detectors
+                for detector in detectors
                 if not detector.is_postselected and detector.basis == observable
             ],
             dtype=int,
@@ -51,7 +53,7 @@ class MatchingDecoder(AbstractDecoder):
         decoder: Optional[MatchingDecoder] = None
         if len(decoded_detectors) > 0:
             mapping = {int(old): new for new, old in enumerate(decoded_detectors)}
-            dem = circuitry.as_stim(per=1e-3, keep_polygons=False).detector_error_model(
+            dem = StimConversion.to_stim(circuit, per=1e-3).detector_error_model(
                 decompose_errors=True, ignore_decomposition_failures=True
             )
             graph = pymatching.Matching()

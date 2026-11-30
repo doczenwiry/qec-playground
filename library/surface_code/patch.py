@@ -22,8 +22,8 @@ import stim  # type: ignore[import-untyped]
 from library.core.circuitry import Circuitry
 from library.core.detector import DetectorTag
 from library.core.common import Pauli
+from library.core.processing import NOISELESS
 from library.core.qubit_array import QubitArray
-from library.utils.stim.noise import NOISELESS
 
 logger = logging.getLogger(__name__)
 
