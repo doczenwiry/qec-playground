@@ -190,6 +190,8 @@ class SurfaceCodePatch:
                         self.__physical_qubits.qubits[(ax + offset, ay + i)]: "Z"
                         for i in range(self.__distance)
                     }
+            case _:
+                raise ValueError(f"Unsupported basis {basis!r}.")
 
     def get_qubits(
         self,
