@@ -44,6 +44,10 @@ class QubitArray:
 
         self.measurements_index: dict[str, int] = dict()
         self.measurements_qubit: dict[int, list[str]] = defaultdict(list)
+        self.label_qubit: dict[str, int] = dict()
+        self.locations: dict[int, tuple[float, float]] = {
+            q: loc for loc, q in self.qubits.items()
+        }
 
     @property
     def corners(self):
@@ -71,8 +75,13 @@ class QubitArray:
                 "Attempting to overwrite existing measurement record: <label> already used."
             )
         self.measurements_index[label] = len(self.measurements_index)
-        if qubit:
+        if qubit is not None:
             self.measurements_qubit[qubit].append(label)
+            self.label_qubit[label] = qubit
+
+    def location_of(self, label: str) -> Optional[tuple[float, float]]:
+        qubit = self.label_qubit.get(label)
+        return None if qubit is None else self.locations[qubit]
 
     def has_record(self, label: str) -> bool:
         return label in self.measurements_index

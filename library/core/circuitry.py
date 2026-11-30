@@ -294,21 +294,29 @@ class Circuitry:
     def annotate_detector(
         self, *labels: str, tags: DetectorTag = DetectorTag.DEFAULT
     ) -> bool:
-        if all(self.__physical_qubits.has_record(label) for label in labels):
+        is_recorded = all(self.__physical_qubits.has_record(label) for label in labels)
+
+        if is_recorded:
+            latest = max(labels, key=self.__physical_qubits.retrieve_measurement)
+            location = self.__physical_qubits.location_of(latest)
+            coordinates = (
+                None if location is None else (*location, self.__circuit.num_ticks)
+            )
             self.append(
                 "DETECTOR",
                 map(self.__physical_qubits.retrieve_target_rec, labels),
+                coordinates,
                 tag=tags.text,
             )
             self.__detectors.append(
                 Detector(len(self.__detectors), tuple(labels), tags)
             )
-            return True
-        logging.warning(f"Requested some unrecorded measurement [request:{labels}]")
-        for label in labels:
-            if not self.__physical_qubits.has_record(label):
-                logging.warning(f"> {label} not recorded")
-        return False
+        else:
+            logging.warning(f"Requested some unrecorded measurement [request:{labels}]")
+            for label in labels:
+                if not self.__physical_qubits.has_record(label):
+                    logging.warning(f"> {label} not recorded")
+        return is_recorded
 
     def attach_observable(self, index: int, *extras: str):
         self.append(
