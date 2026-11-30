@@ -12,12 +12,12 @@
 #   See the License for the specific language governing permissions and
 #   limitations under the License.
 
-from math import ceil
 from typing import Optional
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas
+
 
 def plot_logical_error_rates(
     results_ler: dict[str, pandas.DataFrame],
@@ -35,7 +35,9 @@ def plot_logical_error_rates(
         scenario: index for index, scenario in enumerate(results_ler.keys())
     }
 
-    slopes = _compute_slope_estimate(results_ler, results_cer) if estimate_distance else {}
+    slopes = (
+        _compute_slope_estimate(results_ler, results_cer) if estimate_distance else {}
+    )
 
     for scenario, ler in results_ler.items():
         index = scenario_indices[scenario]
@@ -48,18 +50,26 @@ def plot_logical_error_rates(
             identifier += rf" ($\approx p^{{{slope:.1f}{uncertainty}}}$)"
 
         ler_ax.plot(
-            ler["physical_error_rate"], ler["logical_error_rate"],
-            label=identifier, color=color, zorder=3, marker="o"
+            ler["physical_error_rate"],
+            ler["logical_error_rate"],
+            label=identifier,
+            color=color,
+            zorder=3,
+            marker="o",
         )
 
         minimum = np.maximum(
             ler["logical_error_rate"] - ler["logical_error_rate_wald_ci"],
-            ler["logical_error_rate"] * 1e-3
+            ler["logical_error_rate"] * 1e-3,
         )
         maximum = ler["logical_error_rate"] + ler["logical_error_rate_wald_ci"]
         ler_ax.fill_between(
-            ler["physical_error_rate"], minimum, maximum,
-            color=color, zorder=2, alpha=0.2
+            ler["physical_error_rate"],
+            minimum,
+            maximum,
+            color=color,
+            zorder=2,
+            alpha=0.2,
         )
 
     ler_ax.set_xlim(noise_levels.min(), noise_levels.max() + 0.125)
@@ -71,16 +81,17 @@ def plot_logical_error_rates(
     ler_ax.set_xlabel("Physical error rate")
     ler_ax.set_ylabel("Logical error rate")
     ler_ax.legend(loc="lower right")
-    ler_ax.set_title(f"Postselected Error rates")
+    ler_ax.set_title("Postselected Error rates")
 
     fig.set_dpi(120)
     fig.tight_layout()
     plt.show(fig)
 
+
 def plot_stratum_data(
     results: dict[str, pandas.DataFrame],
     label: Optional[str] = None,
-    figsize: tuple[float, float] = (14, 7)
+    figsize: tuple[float, float] = (14, 7),
 ):
     fig, axes = plt.subplots(nrows=len(results), ncols=1, figsize=figsize)
     if len(results) == 1:
@@ -90,8 +101,13 @@ def plot_stratum_data(
         cer_ax = axes[index]
         color = f"C{index}"
         cer_ax.errorbar(
-            cer.index, cer["logical_error_rate"], yerr=cer["logical_error_rate_wald_ci"],
-            color=color, zorder=4, fmt="o-", capsize=3,
+            cer.index,
+            cer["logical_error_rate"],
+            yerr=cer["logical_error_rate_wald_ci"],
+            color=color,
+            zorder=4,
+            fmt="o-",
+            capsize=3,
         )
 
         cer_ax.set_xticks(cer.index.astype(int))
@@ -105,15 +121,18 @@ def plot_stratum_data(
 
         counts = cer["logical_errors"]
         cnt_ax = cer_ax.twinx()
-        cnt_ax.bar(cer.index, counts.where(counts > 0), color=color, alpha=0.1, width=0.666)
+        cnt_ax.bar(
+            cer.index, counts.where(counts > 0), color=color, alpha=0.1, width=0.666
+        )
         cnt_ax.axhline(1e2, color="red", linestyle="--", alpha=0.4)
         cnt_ax.set_yscale("log")
         cnt_ax.set_ylabel("Logical errors")
-        cnt_ax.set_ylim(bottom = 0.8, top = max(1.2 * counts.max(), 1e3))
+        cnt_ax.set_ylim(bottom=0.8, top=max(1.2 * counts.max(), 1e3))
 
     fig.suptitle("Conditional Error Rates")
     fig.tight_layout()
     plt.show(fig)
+
 
 def _compute_slope_estimate(
     ler_curves: dict[str, pandas.DataFrame],
@@ -144,11 +163,11 @@ def _compute_slope_estimate(
             coefficients, error = np.polyfit(x, y, 1), float("nan")
 
         # Thanks, Claude.AI (November 2026)
-        slope, intercept = float(coefficients[0]), float(coefficients[1])
-
+        slope = float(coefficients[0])
         slopes[scenario] = slope, error
 
     return slopes
+
 
 def plot_overhead_curves(
     ler_curves: dict[str, pandas.DataFrame],
@@ -167,16 +186,33 @@ def plot_overhead_curves(
 
         attempts = 1.0 / ler["surviving_shots_rate"]
         overheads.plot(
-            attempts, ler["logical_error_rate"],
-            label=identifier, color=color, zorder=3, marker="o"
+            attempts,
+            ler["logical_error_rate"],
+            label=identifier,
+            color=color,
+            zorder=3,
+            marker="o",
         )
-        for x, y, per in zip(attempts, ler["logical_error_rate"], ler["physical_error_rate"]):
+        overheads.errorbar(
+            attempts,
+            ler["logical_error_rate"],
+            yerr=ler["logical_error_rate_wald_ci"],
+            color=color,
+            fmt="none",
+            capsize=2,
+            zorder=2,
+        )
+        for x, y, per in zip(
+            attempts, ler["logical_error_rate"], ler["physical_error_rate"]
+        ):
             overheads.annotate(
                 rf"$10^{{{np.log10(per):.1f}}}$",
-                xy=(x, y), xytext=(4, 4), textcoords="offset points",
-                fontsize=7, color=color,
+                xy=(x, y),
+                xytext=(4, 4),
+                textcoords="offset points",
+                fontsize=7,
+                color=color,
             )
-
 
     overheads.loglog()
     overheads.set_xlim(1, 1e2)
@@ -187,7 +223,7 @@ def plot_overhead_curves(
     overheads.set_xlabel("Expected attempts per kept shots")
     overheads.set_ylabel("Logical error rate per kept shots")
     overheads.legend(loc="lower right")
-    overheads.set_title(f"Overhead of cultivation")
+    overheads.set_title("Overhead of cultivation")
 
     fig.set_dpi(120)
     fig.tight_layout()

@@ -15,6 +15,8 @@
 import clifft
 import numpy as np
 
+from typing import override
+
 from dataclasses import dataclass
 from library.core.common import Pauli
 from library.core.decoders.abstract_decoder import AbstractDecoder
@@ -31,6 +33,7 @@ class ProbeEvaluator(AbstractResultEvaluator):
     expected: np.ndarray
     gap_threshold: float = 0.0
 
+    @override
     def evaluate(self, result: clifft.SampleResult) -> tuple[np.ndarray, np.ndarray]:
         assert result.passed_shots is not None
 

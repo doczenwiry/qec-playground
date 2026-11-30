@@ -36,6 +36,7 @@ class MagicStateCultivation:
         qubits: QubitArray,
         target: SurfaceCodePatch,
         draw_neighbors: bool = False,
+        only_active_polygons: bool = False,
     ):
         if target.distance % 2 != 1:
             raise ValueError(
@@ -48,6 +49,8 @@ class MagicStateCultivation:
 
         ax, ay = target.anchor
         self.qubits = qubits
+
+        self.__only_active_polygons = only_active_polygons
 
         # Generate circuit up to and including preparation with S/T-injection
         self.steane = SteaneCodePatch(
@@ -172,9 +175,10 @@ class MagicStateCultivation:
         return polygons
 
     def append_injection(self, circuitry: Circuitry):
-        circuitry.annotate_polygons(
-            self.target.get_polygons(opacity=MagicStateCultivation.EXPANDED_OPACITY)
-        )
+        if not self.__only_active_polygons:
+            circuitry.annotate_polygons(
+                self.target.get_polygons(opacity=MagicStateCultivation.EXPANDED_OPACITY)
+            )
         circuitry.annotate_polygons(self.steane.get_polygons(initial=True))
         if self.__draw_neighbors:
             circuitry.annotate_polygons(
@@ -184,9 +188,10 @@ class MagicStateCultivation:
         self.steane.append_injection(circuitry)
 
     def append_superdense_cycle(self, circuitry: Circuitry, prefix: str = "SDC"):
-        circuitry.annotate_polygons(
-            self.target.get_polygons(opacity=MagicStateCultivation.EXPANDED_OPACITY)
-        )
+        if not self.__only_active_polygons:
+            circuitry.annotate_polygons(
+                self.target.get_polygons(opacity=MagicStateCultivation.EXPANDED_OPACITY)
+            )
         circuitry.annotate_polygons(self.steane.get_polygons())
         if self.__draw_neighbors:
             circuitry.annotate_polygons(
@@ -197,9 +202,10 @@ class MagicStateCultivation:
         self.steane.append_superdense_cycle(circuitry, prefix=f"{prefix}")
 
     def append_doublecheck(self, circuitry: Circuitry):
-        circuitry.annotate_polygons(
-            self.target.get_polygons(opacity=MagicStateCultivation.EXPANDED_OPACITY)
-        )
+        if not self.__only_active_polygons:
+            circuitry.annotate_polygons(
+                self.target.get_polygons(opacity=MagicStateCultivation.EXPANDED_OPACITY)
+            )
         circuitry.annotate_polygons(self.steane.get_polygons(compact=False))
         if self.__draw_neighbors:
             circuitry.annotate_polygons(
@@ -211,9 +217,10 @@ class MagicStateCultivation:
 
     def append_teleportation(self, circuitry: Circuitry):
         # Append the first two rounds of the teleportation stage
-        circuitry.annotate_polygons(
-            self.target.get_polygons(opacity=MagicStateCultivation.EXPANDED_OPACITY)
-        )
+        if not self.__only_active_polygons:
+            circuitry.annotate_polygons(
+                self.target.get_polygons(opacity=MagicStateCultivation.EXPANDED_OPACITY)
+            )
         circuitry.annotate_polygons(self.steane.get_polygons(compact=False))
         circuitry.annotate_polygons(self.__junction.get_polygons())
         circuitry.annotate_polygons(self.source.get_polygons(self.__inactive_source))
@@ -269,9 +276,10 @@ class MagicStateCultivation:
                 )
             circuitry.append_tick()
 
-        circuitry.annotate_polygons(
-            self.target.get_polygons(opacity=MagicStateCultivation.EXPANDED_OPACITY)
-        )
+        if not self.__only_active_polygons:
+            circuitry.annotate_polygons(
+                self.target.get_polygons(opacity=MagicStateCultivation.EXPANDED_OPACITY)
+            )
         circuitry.annotate_polygons(self.steane.get_polygons(compact=False))
         circuitry.annotate_polygons(
             self.__junction.get_polygons(recovered_stabilizers=True)

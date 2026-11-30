@@ -144,7 +144,6 @@ def _compute_stratum_data(
 # cfr. https://unitaryfoundation.github.io/clifft/stable/guide/importance-sampling-tutorial/
 def compute_ler_curves(
     scenarios: dict[str, Circuitry],
-    label: Optional[str] = None,
     shots_per_stratum: float = 1e6,
     batch_count: Optional[int] = None,
     max_errors: Optional[int] = None,
