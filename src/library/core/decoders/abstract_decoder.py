@@ -29,7 +29,7 @@ class AbstractDecoder(ABC):
         pass
 
     @abstractmethod
-    def decode(self, detection_events: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def decode(self, detection_events: np.ndarray) -> np.ndarray:
         pass
 
     @staticmethod

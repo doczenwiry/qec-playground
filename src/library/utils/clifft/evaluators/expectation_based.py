@@ -76,7 +76,7 @@ class ExpectationBasedEvaluator(AbstractResultsEvaluator):
         n = int(results.passed_shots)
         flips = {basis: np.zeros(n, dtype=np.uint8) for basis in (Pauli.X, Pauli.Z)}
         for observable, decoder in self.decoders.items():
-            flips[observable], _ = decoder.decode(results.detectors)
+            flips[observable] = decoder.decode(results.detectors)
 
         flip_x = flips[Pauli.X].astype(np.int8)
         flip_z = flips[Pauli.Z].astype(np.int8)

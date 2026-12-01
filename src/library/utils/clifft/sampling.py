@@ -45,7 +45,7 @@ SEED = 42
 def sample_outcomes(
     scenarios: dict[str, stim.Circuit],
     postselector_factory: Callable[[stim.Circuit], AbstractPostselector],
-    decoder_factory: Callable[[stim.Circuit, Pauli], Optional[AbstractDecoder]],
+    decoder_factory: Callable[[stim.Circuit, Pauli], AbstractDecoder],
     physical_error_rate: float = 0.0,
     shots=1e6,
     chunk: float = 1e6,
@@ -62,11 +62,8 @@ def sample_outcomes(
             continue
 
         decoders: dict[Pauli, AbstractDecoder] = {}
-        if decoder_factory is not None:
-            for observable in (Pauli.X, Pauli.Z):
-                built = decoder_factory(circuit, observable)
-                if built is not None:
-                    decoders[observable] = built
+        for observable in (Pauli.X, Pauli.Z):
+            decoders[observable] = decoder_factory(circuit, observable)
         postselector = postselector_factory(circuit)
 
         program = StimConversion.to_clifft(
@@ -99,18 +96,16 @@ def sample_outcomes(
             flips: dict[Pauli, np.ndarray] = {
                 basis: np.zeros(n, dtype=np.uint8) for basis in (Pauli.X, Pauli.Z)
             }
-            accepted = np.ones(n, dtype=bool)
-            if decoders or postselector is not None:
-                detection_events = np.unpackbits(
-                    results.detectors,
-                    axis=1,
-                    count=program.num_detectors,
-                    bitorder="little",
-                )
-                for observable, decoder in decoders.items():
-                    flips[observable], _ = decoder.decode(detection_events)
-                if postselector is not None:
-                    accepted = postselector.postselect(detection_events)
+
+            detection_events = np.unpackbits(
+                results.detectors,
+                axis=1,
+                count=program.num_detectors,
+                bitorder="little",
+            )
+            for observable, decoder in decoders.items():
+                flips[observable] = decoder.decode(detection_events)
+            accepted = postselector.postselect(detection_events)
 
             if expectation_probes:
                 expectation_values = np.round(results.exp_vals[:, :3], 6) + 0.0

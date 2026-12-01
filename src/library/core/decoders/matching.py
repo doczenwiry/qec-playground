@@ -99,8 +99,8 @@ class MatchingDecoder(AbstractDecoder):
         return graph
 
     @override
-    def decode(self, detection_events: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """Per shot, the predicted flip of this decoder's logical observable and a cretinous confidence."""
+    def decode(self, detection_events: np.ndarray) -> np.ndarray:
+        """Per shot, the predicted flip of this decoder's logical observable."""
         predictions = cast(
             np.ndarray,
             self.graph.decode_batch(detection_events[:, self.decoded_detectors]),
@@ -108,7 +108,7 @@ class MatchingDecoder(AbstractDecoder):
         flips = np.zeros(len(detection_events), dtype=np.uint8)
         if predictions.shape[1] > 0:
             flips = predictions[:, 0].astype(np.uint8)
-        return flips, np.full(len(flips), np.inf)
+        return flips
 
     @staticmethod
     def _add_component(
