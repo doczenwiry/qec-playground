@@ -13,7 +13,7 @@
 #   limitations under the License.
 
 import os
-from typing import Optional, Mapping
+from typing import Optional, Callable
 
 import clifft
 import numpy as np
@@ -23,16 +23,13 @@ import time
 import stim
 from scipy.stats import binom
 
-from library.core.common import Pauli
-from library.core.decoders.abstract_decoder import AbstractDecoder
 from library.core.processing import StimConversion
 from library.utils.clifft.evaluators.abstract_result_evaluator import (
-    AbstractResultEvaluator,
+    AbstractResultsEvaluator,
 )
 
 __all__ = ["compute_ler_curves"]
 
-from library.utils.clifft.evaluators.expectation_evaluator import ProbeEvaluator
 
 SEED = 42
 
@@ -42,9 +39,9 @@ def _compute_stratum_data(
     workers: int,
     strata_count: int,
     shots_per_stratum: float,
-    batch_count: Optional[int] = None,
-    max_errors: Optional[int] = None,
-    evaluator: Optional[AbstractResultEvaluator] = None,
+    shots_per_batch: float = 1e6,
+    max_errors: float = np.inf,
+    evaluator: Optional[AbstractResultsEvaluator] = None,
 ) -> pandas.DataFrame:
     strata = pandas.DataFrame(
         {
@@ -74,8 +71,6 @@ def _compute_stratum_data(
     ):
         raise ValueError("Noise sites have non-uniform probabilities.")
 
-    batch_count = batch_count or 20
-    batch_size = int(shots_per_stratum / batch_count)
     for k in range(strata_count + 1):
         total_shots = 0.0
         discarded_shots = 0.0
@@ -83,37 +78,35 @@ def _compute_stratum_data(
         logical_errors = 0.0
 
         batch = 0
-        while total_shots < shots_per_stratum and (
-            max_errors is None or logical_errors < max_errors
-        ):
+        while total_shots < shots_per_stratum and logical_errors < max_errors:
             seed = SEED + 250204928 * k + batch
-            result = clifft.sample_k_survivors(
+            results = clifft.sample_k_survivors(
                 program,
                 seed=seed,
                 threads=workers,
-                shots=int(batch_size),
+                shots=int(shots_per_batch),
                 k=k,
                 keep_records=evaluator is not None,
             )
 
             # Ensure that the sampling produced valid results.
-            assert result.total_shots is not None
-            assert result.logical_errors is not None
-            assert result.passed_shots is not None
-            assert result.discards is not None
+            assert results.total_shots is not None
+            assert results.logical_errors is not None
+            assert results.passed_shots is not None
+            assert results.discards is not None
 
-            total_shots += result.total_shots
-            discarded_shots += result.discards
-            surviving_shots += result.passed_shots
+            total_shots += results.total_shots
+            discarded_shots += results.discards
+            surviving_shots += results.passed_shots
 
             if evaluator is not None:
-                errors, accepted = evaluator.evaluate(result)
+                errors, accepted = evaluator.evaluate(results)
                 logical_errors += int((errors & accepted).sum())
                 rejected = int((~accepted).sum())
                 surviving_shots -= rejected
                 discarded_shots += rejected
             else:
-                logical_errors += result.logical_errors
+                logical_errors += results.logical_errors
 
             batch += 1
 
@@ -145,17 +138,17 @@ def _compute_stratum_data(
 # cfr. https://unitaryfoundation.github.io/clifft/stable/guide/importance-sampling-tutorial/
 def compute_ler_curves(
     scenarios: dict[str, stim.Circuit],
+    evaluator_factory: Callable[
+        [stim.Circuit, clifft.Program], AbstractResultsEvaluator
+    ],
     shots_per_stratum: float = 1e6,
-    batch_count: Optional[int] = None,
-    max_errors: Optional[int] = None,
+    shots_per_batch: float = 1e6,
+    max_errors: float = np.inf,
     strata_count: int = 16,
-    gap_threshold: float = 0.0,
     noise_levels: Optional[np.ndarray] = None,
     workers: Optional[int] = None,
     exclude: Optional[list[str]] = None,
     replace_proxies: bool = False,
-    decoder_type: Optional[type[AbstractDecoder]] = None,
-    expected: Optional[Mapping[str, float]] = None,
 ) -> tuple[dict[str, pandas.DataFrame], dict[str, pandas.DataFrame]]:
     """Computes the PER/LER curves using Stratified Monte Carlo Sampling."""
     if exclude is None:
@@ -182,23 +175,7 @@ def compute_ler_curves(
         )
 
         # Prepare the specific evaluator strategy for the shots
-        evaluator: Optional[AbstractResultEvaluator] = None
-        if decoder_type is not None:
-            if expected is None:
-                raise ValueError(
-                    "Decoding against the probes needs the expected X/Y/Z expectations."
-                )
-            decoders: dict[Pauli, AbstractDecoder] = {}
-            for observable in (Pauli.X, Pauli.Z):
-                built = decoder_type.build(circuit, observable)
-                if built is not None:
-                    decoders[observable] = built
-            if program.num_exp_vals == 3:
-                evaluator = ProbeEvaluator(
-                    decoders=decoders,
-                    expected=np.array([expected[p] for p in "XYZ"]),
-                    gap_threshold=gap_threshold,
-                )
+        evaluator: AbstractResultsEvaluator = evaluator_factory(circuit, program)
 
         start = time.monotonic()
         print(f"Computing Conditional Error Rates for {scenario} ...")
@@ -208,8 +185,8 @@ def compute_ler_curves(
             evaluator=evaluator,
             strata_count=strata_count,
             shots_per_stratum=shots_per_stratum,
+            shots_per_batch=shots_per_batch,
             max_errors=max_errors,
-            batch_count=batch_count,
         )
         final = time.monotonic()
         print(f"> {round(final - start, 2)}s")

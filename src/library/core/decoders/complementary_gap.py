@@ -41,7 +41,9 @@ class ComplementaryGapDecoder(AbstractDecoder):
         circuit: stim.Circuit, observable: Pauli
     ) -> Optional[ComplementaryGapDecoder]:
         if observable not in (Pauli.X, Pauli.Z):
-            raise ValueError("Can only build Decoder for Pauli X or Z observables.")
+            raise ValueError(
+                "Can only build ComplementaryGapDecoder for Pauli X or Z observables."
+            )
 
         # Only keep the detectors that contribute to the ComplementaryGap computation.
         detectors = StimConversion.parse_detectors(circuit)

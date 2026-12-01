@@ -17,12 +17,12 @@ from dataclasses import dataclass
 import clifft
 import numpy as np
 from library.utils.clifft.evaluators.abstract_result_evaluator import (
-    AbstractResultEvaluator,
+    AbstractResultsEvaluator,
 )
 
 
 @dataclass(frozen=True)
-class ObservableEvaluator(AbstractResultEvaluator):
+class ObservableAggregator(AbstractResultsEvaluator):
     """Logical error = the noiseless readout observable flipped."""
 
     def evaluate(self, result: clifft.SampleResult) -> tuple[np.ndarray, np.ndarray]:

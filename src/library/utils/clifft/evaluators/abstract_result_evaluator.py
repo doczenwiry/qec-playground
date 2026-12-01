@@ -18,7 +18,7 @@ import numpy as np
 import clifft
 
 
-class AbstractResultEvaluator(ABC):
+class AbstractResultsEvaluator(ABC):
     @abstractmethod
-    def evaluate(self, result: clifft.SampleResult) -> tuple[np.ndarray, np.ndarray]:
+    def evaluate(self, results: clifft.SampleResult) -> tuple[np.ndarray, np.ndarray]:
         """Per surviving shot: (is a logical error, is accepted)."""
