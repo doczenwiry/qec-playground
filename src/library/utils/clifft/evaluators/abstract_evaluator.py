@@ -20,5 +20,5 @@ import clifft
 
 class AbstractResultsEvaluator(ABC):
     @abstractmethod
-    def evaluate(self, results: clifft.SampleResult) -> tuple[np.ndarray, np.ndarray]:
-        """Per surviving shot: (is a logical error, is accepted)."""
+    def evaluate(self, results: clifft.SampleResult) -> np.ndarray:
+        """Evaluates whether undetected logical error have occurred or not."""

@@ -12,19 +12,12 @@
 #   See the License for the specific language governing permissions and
 #   limitations under the License.
 
-from dataclasses import dataclass
+from abc import ABC, abstractmethod
 
-import clifft
 import numpy as np
-from library.utils.clifft.evaluators.abstract_result_evaluator import (
-    AbstractResultsEvaluator,
-)
 
 
-@dataclass(frozen=True)
-class ObservableAggregator(AbstractResultsEvaluator):
-    """Logical error = the noiseless readout observable flipped."""
-
-    def evaluate(self, result: clifft.SampleResult) -> tuple[np.ndarray, np.ndarray]:
-        errors = result.observables[:, 0].astype(bool)
-        return errors, np.ones(len(errors), dtype=bool)
+class AbstractPostselector(ABC):
+    @abstractmethod
+    def postselect(self, detectors: np.ndarray) -> np.ndarray:
+        """Per surviving shot: is accepted."""

@@ -35,36 +35,49 @@ class MatchingDecoder(AbstractDecoder):
 
     @override
     @staticmethod
-    def build(circuit: stim.Circuit, observable: Pauli) -> Optional[MatchingDecoder]:
+    def build(circuit: stim.Circuit, observable: Pauli) -> MatchingDecoder:
         if observable not in (Pauli.X, Pauli.Z):
             raise ValueError("Can only build Decoder for Pauli X or Z observables.")
-
         detectors = StimConversion.parse_detectors(circuit)
-        postselected = np.array([d.is_postselected for d in detectors], dtype=bool)
-        decoded_detectors = np.array(
+        decoded = np.array(
             [
-                detector.index
-                for detector in detectors
-                if not detector.is_postselected and detector.basis == observable
+                d.index
+                for d in detectors
+                if not d.is_postselected and d.basis == observable
             ],
             dtype=int,
         )
+        excluded = np.array([d.is_postselected for d in detectors], dtype=bool)
+        graph = MatchingDecoder.build_graph(
+            circuit, decoded, excluded, observable_node=False
+        )
+        return MatchingDecoder(observable, graph, decoded)
 
-        decoder: Optional[MatchingDecoder] = None
-        if len(decoded_detectors) > 0:
-            mapping = {int(old): new for new, old in enumerate(decoded_detectors)}
-            dem = StimConversion.to_stim(circuit, per=1e-3).detector_error_model(
-                decompose_errors=True, ignore_decomposition_failures=True
-            )
-            graph = pymatching.Matching()
+    @staticmethod
+    def build_graph(
+        circuit: stim.Circuit,
+        decoded: np.ndarray,
+        excluded: np.ndarray,
+        observable_node: bool,
+    ) -> pymatching.Matching:
+        """Graph on the `decoded` detectors, skipping every error touching an `excluded` one.
+        With observable_node, observable flips become edges to node len(decoded) instead of fault_ids."""
+        if len(decoded) == 0:
+            raise ValueError("No detectors suitable for a decoder found.")
 
-            for instruction in dem.flattened():
-                if instruction.type == "error":
-                    components = AbstractDecoder._split_components(
-                        instruction.targets_copy()
-                    )
-                    if any(postselected[d] for ds, _ in components for d in ds):
-                        continue
+        mapping = {int(old): new for new, old in enumerate(decoded)}
+        node = len(decoded) if observable_node else None
+        dem = StimConversion.to_stim(circuit, per=1e-3).detector_error_model(
+            decompose_errors=True, ignore_decomposition_failures=True
+        )
+        graph = pymatching.Matching()
+
+        for instruction in dem.flattened():
+            if instruction.type == "error":
+                components = AbstractDecoder._split_components(
+                    instruction.targets_copy()
+                )
+                if not any(excluded[d] for ds, _ in components for d in ds):
                     for ds, observables in components:
                         inside = [d in mapping for d in ds]
                         if ds and all(inside):
@@ -73,18 +86,17 @@ class MatchingDecoder(AbstractDecoder):
                                 [mapping[d] for d in ds],
                                 observables,
                                 instruction.args_copy()[0],
+                                node,
                             )
                         elif any(inside):
                             raise ValueError(
-                                f"Component {ds} straddles the {observable.name}-type graph."
+                                f"Component {ds} straddles the decoded graph."
                             )
 
-            if graph.num_detectors < len(decoded_detectors):
-                graph.add_boundary_edge(len(decoded_detectors) - 1, weight=1e9)
-
-            decoder = MatchingDecoder(observable, graph, decoded_detectors)
-
-        return decoder
+        nodes = len(decoded) + int(observable_node)
+        if graph.num_detectors < nodes:
+            graph.add_boundary_edge(nodes - 1, weight=1e9)
+        return graph
 
     @override
     def decode(self, detection_events: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -104,26 +116,27 @@ class MatchingDecoder(AbstractDecoder):
         detectors: list[int],
         observables: set[int],
         probability: float,
+        observable_node: Optional[int],
     ):
-        """Add one graphlike component as an edge (two detectors) or a boundary edge (one)."""
-        weight = np.log((1 - probability) / probability)
         if len(detectors) > 2:
             raise ValueError(f"Non-graphlike error on decoded detectors {detectors}.")
+        flips = len(observables) % 2 == 1
+        if observable_node is not None and flips and len(detectors) == 2:
+            raise ValueError(
+                f"Observable flipped by a non-boundary component {detectors}."
+            )
 
-        if len(detectors) == 2:
+        fault_ids = observables if observable_node is None else set()
+        options = dict(
+            weight=np.log((1 - probability) / probability),
+            error_probability=probability,
+            merge_strategy="independent",
+        )
+        if observable_node is not None and flips:
+            matching.add_edge(detectors[0], observable_node, **options)
+        elif len(detectors) == 2:
             matching.add_edge(
-                detectors[0],
-                detectors[1],
-                fault_ids=observables,
-                weight=weight,
-                error_probability=probability,
-                merge_strategy="independent",
+                detectors[0], detectors[1], fault_ids=fault_ids, **options
             )
-        elif len(detectors) == 1:
-            matching.add_boundary_edge(
-                detectors[0],
-                fault_ids=observables,
-                weight=weight,
-                error_probability=probability,
-                merge_strategy="independent",
-            )
+        else:
+            matching.add_boundary_edge(detectors[0], fault_ids=fault_ids, **options)

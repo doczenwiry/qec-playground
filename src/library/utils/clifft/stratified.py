@@ -24,9 +24,8 @@ import stim
 from scipy.stats import binom
 
 from library.core.processing import StimConversion
-from library.utils.clifft.evaluators.abstract_result_evaluator import (
-    AbstractResultsEvaluator,
-)
+from library.utils.clifft.evaluators.abstract_evaluator import AbstractResultsEvaluator
+from library.core.postselectors.abstract_postselector import AbstractPostselector
 
 __all__ = ["compute_ler_curves"]
 
@@ -36,12 +35,13 @@ SEED = 42
 
 def _compute_stratum_data(
     program: clifft.Program,
+    evaluator: AbstractResultsEvaluator,
+    postselector: AbstractPostselector,
     workers: int,
     strata_count: int,
     shots_per_stratum: float,
     shots_per_batch: float = 1e6,
     max_errors: float = np.inf,
-    evaluator: Optional[AbstractResultsEvaluator] = None,
 ) -> pandas.DataFrame:
     strata = pandas.DataFrame(
         {
@@ -86,27 +86,19 @@ def _compute_stratum_data(
                 threads=workers,
                 shots=int(shots_per_batch),
                 k=k,
-                keep_records=evaluator is not None,
+                keep_records=True,
             )
 
             # Ensure that the sampling produced valid results.
             assert results.total_shots is not None
-            assert results.logical_errors is not None
-            assert results.passed_shots is not None
-            assert results.discards is not None
+
+            errors = evaluator.evaluate(results)
+            surviving = postselector.postselect(results.detectors)
+            logical_errors += int((errors & surviving).sum())
 
             total_shots += results.total_shots
-            discarded_shots += results.discards
-            surviving_shots += results.passed_shots
-
-            if evaluator is not None:
-                errors, accepted = evaluator.evaluate(results)
-                logical_errors += int((errors & accepted).sum())
-                rejected = int((~accepted).sum())
-                surviving_shots -= rejected
-                discarded_shots += rejected
-            else:
-                logical_errors += results.logical_errors
+            surviving_shots += int(surviving.sum())
+            discarded_shots += results.total_shots - int(surviving.sum())
 
             batch += 1
 
@@ -141,14 +133,15 @@ def compute_ler_curves(
     evaluator_factory: Callable[
         [stim.Circuit, clifft.Program], AbstractResultsEvaluator
     ],
+    postselector_factory: Callable[[stim.Circuit], AbstractPostselector],
     shots_per_stratum: float = 1e6,
     shots_per_batch: float = 1e6,
     max_errors: float = np.inf,
     strata_count: int = 16,
     noise_levels: Optional[np.ndarray] = None,
-    workers: Optional[int] = None,
     exclude: Optional[list[str]] = None,
     replace_proxies: bool = False,
+    workers: Optional[int] = None,
 ) -> tuple[dict[str, pandas.DataFrame], dict[str, pandas.DataFrame]]:
     """Computes the PER/LER curves using Stratified Monte Carlo Sampling."""
     if exclude is None:
@@ -176,17 +169,19 @@ def compute_ler_curves(
 
         # Prepare the specific evaluator strategy for the shots
         evaluator: AbstractResultsEvaluator = evaluator_factory(circuit, program)
+        postselector: AbstractPostselector = postselector_factory(circuit)
 
         start = time.monotonic()
         print(f"Computing Conditional Error Rates for {scenario} ...")
         strata = _compute_stratum_data(
             program,
-            workers=workers,
             evaluator=evaluator,
+            postselector=postselector,
             strata_count=strata_count,
             shots_per_stratum=shots_per_stratum,
             shots_per_batch=shots_per_batch,
             max_errors=max_errors,
+            workers=workers,
         )
         final = time.monotonic()
         print(f"> {round(final - start, 2)}s")

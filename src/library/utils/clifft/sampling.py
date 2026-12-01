@@ -14,7 +14,7 @@
 
 import logging
 from collections import Counter
-from typing import cast, Mapping, Optional, Sequence
+from typing import cast, Mapping, Optional, Sequence, Callable
 
 import clifft
 import matplotlib.pyplot as plt
@@ -27,6 +27,7 @@ from matplotlib.colors import to_rgba
 
 from library.core.common import Pauli
 from library.core.decoders.abstract_decoder import AbstractDecoder
+from library.core.postselectors.abstract_postselector import AbstractPostselector
 from library.core.processing import StimConversion
 
 __all__ = [
@@ -43,23 +44,30 @@ SEED = 42
 
 def sample_outcomes(
     scenarios: dict[str, stim.Circuit],
+    postselector_factory: Callable[[stim.Circuit], AbstractPostselector],
+    decoder_factory: Callable[[stim.Circuit, Pauli], Optional[AbstractDecoder]],
     physical_error_rate: float = 0.0,
     shots=1e6,
     chunk: float = 1e6,
     replace_proxies: bool = False,
     seed: int = SEED,
-    decoder_type: Optional[type[AbstractDecoder]] = None,
-    gap_threshold: float = 0.0,
+    exclude: Optional[list[str]] = None,
 ) -> pd.DataFrame:
+    if exclude is None:
+        exclude = []
+
     records: list[dict] = []
     for scenario, circuit in scenarios.items():
-        decoders: dict[Pauli, AbstractDecoder] = {}
+        if scenario in exclude:
+            continue
 
-        if decoder_type is not None:
+        decoders: dict[Pauli, AbstractDecoder] = {}
+        if decoder_factory is not None:
             for observable in (Pauli.X, Pauli.Z):
-                decoder = decoder_type.build(circuit, observable)
-                if decoder is not None:
-                    decoders[observable] = decoder
+                built = decoder_factory(circuit, observable)
+                if built is not None:
+                    decoders[observable] = built
+        postselector = postselector_factory(circuit)
 
         program = StimConversion.to_clifft(
             circuit, per=physical_error_rate, replace_proxies=replace_proxies
@@ -92,27 +100,22 @@ def sample_outcomes(
                 basis: np.zeros(n, dtype=np.uint8) for basis in (Pauli.X, Pauli.Z)
             }
             accepted = np.ones(n, dtype=bool)
-            confidences: dict[Pauli, np.ndarray] = {}
-            if decoder_type is not None:
+            if decoders or postselector is not None:
                 detection_events = np.unpackbits(
                     results.detectors,
                     axis=1,
                     count=program.num_detectors,
                     bitorder="little",
                 )
-
                 for observable, decoder in decoders.items():
-                    flips[observable], confidences[observable] = decoder.decode(
-                        detection_events
-                    )
+                    flips[observable], _ = decoder.decode(detection_events)
+                if postselector is not None:
+                    accepted = postselector.postselect(detection_events)
 
             if expectation_probes:
                 expectation_values = np.round(results.exp_vals[:, :3], 6) + 0.0
             else:
                 expectation_values = np.full((len(flips[Pauli.X]), 3), np.nan)
-
-            for gaps in confidences.values():
-                accepted &= gaps >= gap_threshold
 
             keys = np.column_stack(
                 [expectation_values, flips[Pauli.Z], flips[Pauli.X]]

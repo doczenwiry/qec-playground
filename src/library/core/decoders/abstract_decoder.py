@@ -13,7 +13,6 @@
 #   limitations under the License.
 
 from abc import ABC, abstractmethod
-from typing import Optional
 
 import numpy as np
 import stim
@@ -26,7 +25,7 @@ __all__ = ["AbstractDecoder"]
 class AbstractDecoder(ABC):
     @staticmethod
     @abstractmethod
-    def build(circuit: stim.Circuit, observable: Pauli) -> Optional[AbstractDecoder]:
+    def build(circuit: stim.Circuit, observable: Pauli) -> AbstractDecoder:
         pass
 
     @abstractmethod
