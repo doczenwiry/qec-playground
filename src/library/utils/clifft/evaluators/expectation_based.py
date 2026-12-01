@@ -30,7 +30,7 @@ from library.utils.clifft.evaluators.abstract_result_evaluator import (
 
 
 @dataclass(frozen=True)
-class ExpectationBasedEvaluator(AbstractResultsEvaluator):
+class ExpectationBasedWithGapEvaluator(AbstractResultsEvaluator):
     """Used to evaluate the logical errors and surviving shots.
 
     A logical error occurs when the decoder corrections fails to turn the state reported
@@ -59,7 +59,7 @@ class ExpectationBasedEvaluator(AbstractResultsEvaluator):
             if built is not None:
                 decoders[observable] = built
 
-        return ExpectationBasedEvaluator(
+        return ExpectationBasedWithGapEvaluator(
             decoders=decoders,
             expectations=np.array([expectations[p] for p in "XYZ"]),
             gap_threshold=gap_threshold,
