@@ -13,7 +13,8 @@
 #   limitations under the License.
 
 from collections import defaultdict
-from typing import Union, Iterable, Optional
+from contextlib import contextmanager
+from typing import Union, Iterable, Optional, Iterator
 import logging
 
 import numpy as np
@@ -30,6 +31,7 @@ class Circuitry:
     """A wrapper to easily move between Stim and Clifft when switching between Clifford and non-Clifford."""
 
     def __init__(self, qubits: QubitArray, opacity: float = 0.0):
+        self.__msc_id: Optional[int] = None
         self.__physical_qubits = qubits
         self.__circuit: stim.Circuit = stim.Circuit()
         self.__polygon_qubits: set[int] = set()
@@ -46,6 +48,18 @@ class Circuitry:
                 ]
             )
             self.append_tick()
+
+    @contextmanager
+    def msc_id(self, identifier: int) -> Iterator[None]:
+        """Marks every detector annotated within this context as belonging to the cultivation `identifier`."""
+        if identifier < 1:
+            raise ValueError(f"MSC identifiers start from 1. [req. {identifier}]")
+        previous = self.__msc_id
+        self.__msc_id = identifier
+        try:
+            yield
+        finally:
+            self.__msc_id = previous
 
     @property
     def used_qubits(self):
@@ -215,6 +229,11 @@ class Circuitry:
     def annotate_detector(
         self, *labels: str, tags: DetectorTag = DetectorTag.DEFAULT
     ) -> bool:
+        if DetectorTag.COMPLEMENTARY_GAP in tags and self.__msc_id is None:
+            raise ValueError(
+                f"Complementary Gap detector requires an MSC context. [labels:{labels}]"
+            )
+
         is_recorded = all(self.__physical_qubits.has_record(label) for label in labels)
 
         if is_recorded:
@@ -223,13 +242,22 @@ class Circuitry:
             coordinates = (
                 None if location is None else (*location, self.__circuit.num_ticks)
             )
-            detector = Detector(len(self.__detectors), tuple(labels), tags)
+            detector = Detector(
+                len(self.__detectors), tuple(labels), tags, msc=self.__msc_id
+            )
             self.append(
                 "DETECTOR",
                 map(self.__physical_qubits.retrieve_target_rec, labels),
                 coordinates,
                 tag=",".join(
-                    filter(None, [tags.text, StimConversion.basis_tag(detector.basis)])
+                    filter(
+                        None,
+                        [
+                            StimConversion.msc_tag(detector.msc),
+                            tags.text,
+                            StimConversion.basis_tag(detector.basis),
+                        ],
+                    )
                 ),
             )
             self.__detectors.append(detector)
@@ -240,11 +268,21 @@ class Circuitry:
                     logging.warning(f"> {label} not recorded")
         return is_recorded
 
-    def attach_observable(self, index: int, *extras: str):
+    def attach_observable(self, index: int, *extras: str, tag: str = ""):
         self.append(
             "OBSERVABLE_INCLUDE",
             map(self.__physical_qubits.retrieve_target_rec, [*extras]),
             index,
+            tag=tag,
+        )
+
+    def append_pauli_observable(self, index: int, pauli: dict[int, str], tag: str = ""):
+        """Includes a Pauli product (without measuring it) and some records in an observable."""
+        self.append(
+            "OBSERVABLE_INCLUDE",
+            [stim.target_pauli(qubit, p) for qubit, p in pauli.items()],
+            index,
+            tag=tag,
         )
 
     def append_observable(

@@ -208,12 +208,12 @@ TICK
 MX 59 53 56
 M 58 54 55
 TICK
-DETECTOR[postselected,basis:X](6.5, 2.5, 22) rec[-6]
-DETECTOR[postselected,basis:Z](5.5, 2.5, 22) rec[-3]
-DETECTOR[postselected,basis:X](4.5, 0.5, 22) rec[-5]
-DETECTOR[postselected,basis:Z](4.5, 1.5, 22) rec[-2]
-DETECTOR[postselected,basis:X](4.5, 3.5, 22) rec[-4]
-DETECTOR[postselected,basis:Z](4.5, 2.5, 22) rec[-1]
+DETECTOR[msc:1,postselected,basis:X](6.5, 2.5, 22) rec[-6]
+DETECTOR[msc:1,postselected,basis:Z](5.5, 2.5, 22) rec[-3]
+DETECTOR[msc:1,postselected,basis:X](4.5, 0.5, 22) rec[-5]
+DETECTOR[msc:1,postselected,basis:Z](4.5, 1.5, 22) rec[-2]
+DETECTOR[msc:1,postselected,basis:X](4.5, 3.5, 22) rec[-4]
+DETECTOR[msc:1,postselected,basis:Z](4.5, 2.5, 22) rec[-1]
 MPP[noiseless] X23*X24*X30*X32
 TICK[noiseless]
 MPP[noiseless] X14*X15*X23*X30

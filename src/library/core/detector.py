@@ -37,6 +37,8 @@ class Detector:
     index: int
     labels: tuple[str, ...]
     tags: DetectorTag
+    msc: Optional[int] = None
+    """Identifier of the Magic State Cultivation that this detector belongs to, if any."""
 
     @property
     def is_postselected(self) -> bool:

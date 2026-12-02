@@ -15,6 +15,7 @@
 from dataclasses import dataclass
 from typing import override
 
+import itertools
 import numpy as np
 import pymatching  # type: ignore[import-untyped]
 import stim
@@ -29,7 +30,7 @@ _DECIBELS_PER_NEPER = 10 / np.log(10)
 
 @dataclass(frozen=True)
 class ComplementaryGapPostselector(AbstractPostselector):
-    graphs: dict[Pauli, tuple[pymatching.Matching, np.ndarray]]
+    graphs: dict[tuple[int, Pauli], tuple[pymatching.Matching, np.ndarray]]
     """The graphs together with their """
     gap_threshold: float = 0.0
 
@@ -46,22 +47,43 @@ class ComplementaryGapPostselector(AbstractPostselector):
             [not d.is_complementary_gap or d.is_postselected for d in detectors],
             dtype=bool,
         )
-        graphs: dict[Pauli, tuple[pymatching.Matching, np.ndarray]] = {}
 
-        # Build the graphs with their window of detectors for both observables.
-        for observable in (Pauli.X, Pauli.Z):
+        graphs: dict[tuple[int, Pauli], tuple[pymatching.Matching, np.ndarray]] = {}
+        identifiers = sorted({d.msc for d in detectors if d.msc is not None})
+
+        # Ensure that every Complementary Gap detector belongs to an MSC.
+        orphans = [
+            d.index for d in detectors if d.is_complementary_gap and d.msc is None
+        ]
+        if orphans:
+            raise ValueError(
+                f"Complementary gap detectors without an MSC identifier: {orphans}."
+            )
+        if not identifiers:
+            raise ValueError(
+                "No MSC identifier found: the complementary gap is undefined."
+            )
+
+        # Build the graphs with their window of detectors for each cultivation and basis.
+        for identifier, observable in itertools.product(
+            identifiers, (Pauli.X, Pauli.Z)
+        ):
             decoded = np.array(
                 [
                     d.index
                     for d in detectors
-                    if d.is_complementary_gap
+                    if d.msc == identifier
+                    and d.is_complementary_gap
                     and not d.is_postselected
                     and d.basis == observable
                 ],
                 dtype=int,
             )
             graph = MatchingDecoder.build_graph(
-                circuit, decoded, excluded, encode_observable_as_node=True
+                circuit,
+                decoded,
+                excluded,
+                encoded_observable=identifier,
             )
 
             # Ensure the observable can be flipped by some error mechanism.
@@ -69,9 +91,9 @@ class ComplementaryGapPostselector(AbstractPostselector):
                 b is not None and len(decoded) in (a, b) for a, b, _ in graph.edges()
             ):
                 raise ValueError(
-                    f"No error mechanism flips the {observable.name} observable: the gap is undefined."
+                    f"No error mechanism flips the {observable.name} observable of MSC {identifier}: the gap is undefined."
                 )
-            graphs[observable] = (graph, decoded)
+            graphs[(identifier, observable)] = (graph, decoded)
 
         return ComplementaryGapPostselector(graphs=graphs, gap_threshold=gap_threshold)
 

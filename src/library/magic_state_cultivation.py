@@ -15,6 +15,12 @@
 from library.core.circuitry import Circuitry
 from library.core.detector import DetectorTag
 from library.core.common import Pauli
+from library.core.processing import (
+    StimConversion,
+    MSC_X_CORRECTIONS,
+    MSC_Z_CORRECTIONS,
+    MSC_OBSERVABLE,
+)
 from library.junction_patch import JunctionPatch
 from library.core.qubit_array import QubitArray
 from library.steane_code.compact_patch import SteaneCodePatch
@@ -37,6 +43,7 @@ class MagicStateCultivation:
         target: SurfaceCodePatch,
         draw_neighbors: bool = False,
         only_active_polygons: bool = False,
+        identifier: int = 1,
     ):
         if target.distance % 2 != 1:
             raise ValueError(
@@ -72,6 +79,10 @@ class MagicStateCultivation:
         self.__expansion = ExpansionSurgery(self.qubits, self.source, self.target)
 
         self.__draw_neighbors = draw_neighbors
+
+        if identifier < 1:
+            raise ValueError(f"MSC identifiers start from 1. [req. {identifier}]")
+        self.identifier = identifier
 
     def is_inactive_source(self, location: tuple[float, float]) -> bool:
         return self.__inactive_source(location)
@@ -338,86 +349,87 @@ class MagicStateCultivation:
     def annotate_detectors(
         self, circuitry: Circuitry, sdc_rounds: int, exp_rounds: int
     ):
-        self.steane.annotate_detectors(circuitry, sdc_rounds=sdc_rounds)
+        with circuitry.msc_id(self.identifier):
+            self.steane.annotate_detectors(circuitry, sdc_rounds=sdc_rounds)
 
-        # Annotate the TELEPORTATION destructive detectors
-        # The X_{0126ab} detector.
-        circuitry.annotate_detector(
-            *(f"STN:TPT2:X{mx}" for mx in [0, 1, 2, 6]),
-            "JCT:TPT2:X0",
-            tags=DetectorTag.POSTSELECTED,
-        )
+            # Annotate the TELEPORTATION destructive detectors
+            # The X_{0126ab} detector.
+            circuitry.annotate_detector(
+                *(f"STN:TPT2:X{mx}" for mx in [0, 1, 2, 6]),
+                "JCT:TPT2:X0",
+                tags=DetectorTag.POSTSELECTED,
+            )
 
-        # The X_{2456} detector
-        circuitry.annotate_detector(
-            *(f"STN:TPT2:X{mx}" for mx in [2, 4, 5, 6]),
-            tags=DetectorTag.POSTSELECTED,
-        )
+            # The X_{2456} detector
+            circuitry.annotate_detector(
+                *(f"STN:TPT2:X{mx}" for mx in [2, 4, 5, 6]),
+                tags=DetectorTag.POSTSELECTED,
+            )
 
-        # The X_{0234} detector
-        circuitry.annotate_detector(
-            *(f"STN:TPT2:X{mx}" for mx in [0, 2, 3, 4]),
-            tags=DetectorTag.POSTSELECTED,
-        )
+            # The X_{0234} detector
+            circuitry.annotate_detector(
+                *(f"STN:TPT2:X{mx}" for mx in [0, 2, 3, 4]),
+                tags=DetectorTag.POSTSELECTED,
+            )
 
-        self.__junction.annotate_detectors(
-            circuitry, rounds=3, prefix="JCT:TPT", postselected=True
-        )
-        self.source.annotate_detectors(
-            circuitry,
-            rounds=3,
-            prepared=Pauli.X,
-            prefix="SRC:TPT",
-            inactive=self.__inactive_source,
-            postselected_stabilizer=self.critical_on_seam,
-        )
-
-        if exp_rounds > 0:
-            tx, ty = self.target.anchor
-
-            for ql, (qz, qti) in self.target.qubits["Z"].items():
-                qsi = self.source.get_qubit_index("Z", qz)
-                if qsi == -1:
-                    px, py = ql
-                    if px - tx < py - ty:
-                        circuitry.annotate_detector(
-                            f"TGT:EXP:R0:Z{qti}", tags=DetectorTag.COMPLEMENTARY_GAP
-                        )
-                else:
-                    circuitry.annotate_detector(
-                        f"TGT:EXP:R0:Z{qti}",
-                        f"SRC:TPT2:Z{qsi}",
-                        tags=DetectorTag.COMPLEMENTARY_GAP,
-                    )
-
-            for ql, (qx, qti) in self.target.qubits["X"].items():
-                qsi = self.source.get_qubit_index("X", qx)
-                if qsi == -1:
-                    px, py = ql
-                    if px - tx > py - ty:
-                        circuitry.annotate_detector(
-                            f"TGT:EXP:R0:X{qti}", tags=DetectorTag.COMPLEMENTARY_GAP
-                        )
-                elif ql in self.__junction.x_ancilla:
-                    circuitry.annotate_detector(
-                        f"TGT:EXP:R0:X{qti}",
-                        "JCT:TPT2:X0",
-                        tags=DetectorTag.COMPLEMENTARY_GAP,
-                    )
-                elif not self.__inactive_source(ql):
-                    tags = DetectorTag.COMPLEMENTARY_GAP
-                    if self.critical_on_seam("X", ql):
-                        tags |= DetectorTag.POSTSELECTED
-                    circuitry.annotate_detector(
-                        f"TGT:EXP:R0:X{qti}", f"SRC:TPT2:X{qsi}", tags=tags
-                    )
-
-            self.target.annotate_detectors(
+            self.__junction.annotate_detectors(
+                circuitry, rounds=3, prefix="JCT:TPT", postselected=True
+            )
+            self.source.annotate_detectors(
                 circuitry,
-                rounds=exp_rounds,
-                prefix="TGT:EXP:R",
+                rounds=3,
+                prepared=Pauli.X,
+                prefix="SRC:TPT",
+                inactive=self.__inactive_source,
                 postselected_stabilizer=self.critical_on_seam,
             )
+
+            if exp_rounds > 0:
+                tx, ty = self.target.anchor
+
+                for ql, (qz, qti) in self.target.qubits["Z"].items():
+                    qsi = self.source.get_qubit_index("Z", qz)
+                    if qsi == -1:
+                        px, py = ql
+                        if px - tx < py - ty:
+                            circuitry.annotate_detector(
+                                f"TGT:EXP:R0:Z{qti}", tags=DetectorTag.COMPLEMENTARY_GAP
+                            )
+                    else:
+                        circuitry.annotate_detector(
+                            f"TGT:EXP:R0:Z{qti}",
+                            f"SRC:TPT2:Z{qsi}",
+                            tags=DetectorTag.COMPLEMENTARY_GAP,
+                        )
+
+                for ql, (qx, qti) in self.target.qubits["X"].items():
+                    qsi = self.source.get_qubit_index("X", qx)
+                    if qsi == -1:
+                        px, py = ql
+                        if px - tx > py - ty:
+                            circuitry.annotate_detector(
+                                f"TGT:EXP:R0:X{qti}", tags=DetectorTag.COMPLEMENTARY_GAP
+                            )
+                    elif ql in self.__junction.x_ancilla:
+                        circuitry.annotate_detector(
+                            f"TGT:EXP:R0:X{qti}",
+                            "JCT:TPT2:X0",
+                            tags=DetectorTag.COMPLEMENTARY_GAP,
+                        )
+                    elif not self.__inactive_source(ql):
+                        tags = DetectorTag.COMPLEMENTARY_GAP
+                        if self.critical_on_seam("X", ql):
+                            tags |= DetectorTag.POSTSELECTED
+                        circuitry.annotate_detector(
+                            f"TGT:EXP:R0:X{qti}", f"SRC:TPT2:X{qsi}", tags=tags
+                        )
+
+                self.target.annotate_detectors(
+                    circuitry,
+                    rounds=exp_rounds,
+                    prefix="TGT:EXP:R",
+                    postselected_stabilizer=self.critical_on_seam,
+                )
 
     def expansion_byproducts(
         self, basis: Pauli, prefix: str = "TGT:EXP:R0"
@@ -442,3 +454,37 @@ class MagicStateCultivation:
                 byproducts.append(f"{prefix}:{basis.name}{qi}")
 
         return byproducts
+
+    def append_cultivation_observable(
+        self, circuitry: Circuitry, expanded: bool = False
+    ):
+        """Observable of this cultivation (index = identifier), used only for its complementary gap.
+
+        Includes Y_L of the patch holding the state without measuring it, together with the
+        byproducts of the teleportation (and expansion), which all flip Y_L.
+        """
+        patch = self.target if expanded else self.source
+
+        corrections = {
+            Pauli.X: [f"JCT:TPT2:Z{mz}" for mz in [0, 1, 2]],
+            Pauli.Z: [f"STN:TPT2:X{mx}" for mx in [1, 5, 6]],
+        }
+
+        if expanded:
+            corrections[Pauli.X].extend(self.expansion_byproducts(Pauli.Z))
+            corrections[Pauli.Z].extend(self.expansion_byproducts(Pauli.X))
+
+        tag = StimConversion.msc_tag(self.identifier)
+        circuitry.attach_observable(
+            self.identifier,
+            *corrections[Pauli.X],
+            tag=",".join([tag, MSC_X_CORRECTIONS]),
+        )
+        circuitry.attach_observable(
+            self.identifier,
+            *corrections[Pauli.Z],
+            tag=",".join([tag, MSC_Z_CORRECTIONS]),
+        )
+        circuitry.append_pauli_observable(
+            self.identifier, patch.logical(Pauli.Y), tag=",".join([tag, MSC_OBSERVABLE])
+        )

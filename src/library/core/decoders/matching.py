@@ -60,9 +60,7 @@ class MatchingDecoder(AbstractDecoder):
         excluded = np.array([d.is_postselected for d in detectors], dtype=bool)
 
         # Build the matching graph this decoder must operate on
-        graph = MatchingDecoder.build_graph(
-            circuit, decoded, excluded, encode_observable_as_node=False
-        )
+        graph = MatchingDecoder.build_graph(circuit, decoded, excluded)
 
         return MatchingDecoder(observable, graph, decoded)
 
@@ -71,7 +69,7 @@ class MatchingDecoder(AbstractDecoder):
         circuit: stim.Circuit,
         decoded: np.ndarray,
         excluded: np.ndarray,
-        encode_observable_as_node: bool,
+        encoded_observable: Optional[int] = None,
     ) -> pymatching.Matching:
         """Graph on the `decoded` detectors, skipping every error touching an `excluded` one.
 
@@ -79,7 +77,7 @@ class MatchingDecoder(AbstractDecoder):
             circuit: the circuit on which the decoding will be performed.
             decoded: the detectors whose events will be decoded.
             excluded: the detectors that must be ignored by this decoder.
-            encode_observable_as_node: whether the graph should contain the observable as a node rather than use fault_ids.
+            encoded_observable: the index of the observable to encode as a node of the graph, if any.
 
         """
 
@@ -89,7 +87,7 @@ class MatchingDecoder(AbstractDecoder):
         # Renumber the old detector identifiers within a range starting from 0.
         mapping = {int(old): new for new, old in enumerate(decoded)}
         # Assign the identifier to the observable node if required
-        node = len(decoded) if encode_observable_as_node else None
+        node = len(decoded) if encoded_observable is not None else None
 
         # Build the DEM for this problem.
         dem = StimConversion.to_stim(circuit, per=1e-3).detector_error_model(
@@ -117,6 +115,7 @@ class MatchingDecoder(AbstractDecoder):
                                 os,
                                 instruction.args_copy()[0],
                                 node,
+                                encoded_observable,
                             )
                         elif any(inside):
                             raise ValueError(
@@ -124,9 +123,14 @@ class MatchingDecoder(AbstractDecoder):
                             )
 
         # Ensure the observable_node is included in the graph by adding a boundary edge to it.
-        nodes = len(decoded) + int(encode_observable_as_node)
+        nodes = len(decoded) + int(encoded_observable is not None)
         if graph.num_detectors < nodes:
-            graph.add_boundary_edge(nodes - 1, weight=1e9)
+            graph.add_boundary_edge(
+                nodes - 1,
+                weight=max(
+                    (float(data["weight"]) for _, _, data in graph.edges()), default=1.0
+                ),
+            )
 
         return graph
 
@@ -150,11 +154,17 @@ class MatchingDecoder(AbstractDecoder):
         observables: set[int],
         probability: float,
         observable_node: Optional[int],
+        encoded_observable: Optional[int],
     ):
         if len(detectors) > 2:
             raise ValueError(f"Non-graphlike error on decoded detectors {detectors}.")
 
-        flips = len(observables) % 2 == 1
+        flips = (
+            encoded_observable in observables
+            if encoded_observable is not None
+            else len(observables) % 2 == 1
+        )
+
         if observable_node is not None and flips and len(detectors) == 2:
             raise ValueError(
                 f"Observable flipped by a non-boundary component {detectors}."

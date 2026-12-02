@@ -24,6 +24,10 @@ from library.core.detector import DetectorTag
 
 NOISELESS: str = "noiseless"
 
+MSC_PREFIX = "msc:"
+MSC_X_CORRECTIONS = "x-corrections"
+MSC_Z_CORRECTIONS = "z-corrections"
+MSC_OBSERVABLE = "observable"
 BASIS_PREFIX = "basis:"
 PROXY_PREFIX = "proxy:"
 EXPECTATIONS_PREFIX = "expectations:"
@@ -37,6 +41,7 @@ class TaggedDetector:
     index: int
     tags: DetectorTag
     basis: Optional[Pauli]
+    msc: Optional[int] = None
 
     @property
     def is_postselected(self) -> bool:
@@ -53,18 +58,32 @@ class StimConversion:
         return "" if basis is None else f"{BASIS_PREFIX}{basis.name}"
 
     @staticmethod
+    def msc_tag(msc: Optional[int]) -> str:
+        return "" if msc is None else f"{MSC_PREFIX}{msc}"
+
+    @staticmethod
+    def is_msc_observable(instruction: stim.CircuitInstruction) -> bool:
+        """Whether the instruction contributes to the observable of a magic state cultivation."""
+        return instruction.name == "OBSERVABLE_INCLUDE" and any(
+            tag.startswith(MSC_PREFIX) for tag in instruction.tag.split(",")
+        )
+
+    @staticmethod
     def parse_detectors(circuit: stim.Circuit) -> list[TaggedDetector]:
         detectors: list[TaggedDetector] = []
         for instruction in circuit.flattened():
             if instruction.name == "DETECTOR":
                 flags = DetectorTag.DEFAULT
                 basis: Optional[Pauli] = None
+                msc: Optional[int] = None
                 for tag in filter(None, instruction.tag.split(",")):
                     if tag.startswith(BASIS_PREFIX):
                         basis = Pauli[tag[len(BASIS_PREFIX) :]]
+                    elif tag.startswith(MSC_PREFIX):
+                        msc = int(tag[len(MSC_PREFIX) :])
                     else:
                         flags |= DetectorTag[tag.upper().replace("-", "_")]
-                detectors.append(TaggedDetector(len(detectors), flags, basis))
+                detectors.append(TaggedDetector(len(detectors), flags, basis, msc))
         return detectors
 
     @staticmethod
@@ -220,9 +239,16 @@ class StimConversion:
         deterministic: bool = False,
     ) -> clifft.Program:
         noisy, _, _ = StimConversion.prepare(circuit, per)
+
+        # Strip the MSC observables from the circuit.
+        kept = stim.Circuit()
+        for instruction in noisy.flattened():
+            if not StimConversion.is_msc_observable(instruction):
+                kept.append(instruction)
+
         text = "\n".join(
             StimConversion.render_lines(
-                noisy,
+                kept,
                 replace_proxies=replace_proxies,
                 expectation_probes=True,
                 keep_tags=False,
