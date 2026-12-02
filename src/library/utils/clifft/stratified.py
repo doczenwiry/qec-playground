@@ -60,7 +60,7 @@ def _compute_stratum_data(
     if check.discards != 0 or check.logical_errors != 0:
         raise ValueError("Noiseless circuit is not deterministic.")
 
-    # Check that the circuit contain noise sites
+    # Check that the circuit contains noise sites
     if len(program.noise_site_probabilities) == 0:
         raise ValueError("Circuit doesn't contain any noise sites.")
 
@@ -92,16 +92,20 @@ def _compute_stratum_data(
             # Ensure that the sampling produced valid results.
             assert results.total_shots is not None
 
+            # Perform the evaluation of which shot contains a logical error
             errors = evaluator.evaluate(results)
+            # Perform the filtering of which shot survives postselection
             surviving = postselector.postselect(results.detectors)
-            logical_errors += int((errors & surviving).sum())
 
+            # Update the statistics
             total_shots += results.total_shots
             surviving_shots += int(surviving.sum())
             discarded_shots += results.total_shots - int(surviving.sum())
+            logical_errors += int((errors & surviving).sum())
 
             batch += 1
 
+        # Compute the derived statistics
         if total_shots > 0:
             logical_error_rate = logical_errors / total_shots
             logical_error_rate_wald_ci = 1.96 * np.sqrt(
@@ -111,6 +115,7 @@ def _compute_stratum_data(
             logical_error_rate = np.nan
             logical_error_rate_wald_ci = np.nan
 
+        # Append the series for k to the overall DataFrame
         strata.loc[k] = pandas.Series(
             {
                 "total_shots": total_shots,
@@ -143,7 +148,7 @@ def compute_ler_curves(
     replace_proxies: bool = False,
     workers: Optional[int] = None,
 ) -> tuple[dict[str, pandas.DataFrame], dict[str, pandas.DataFrame]]:
-    """Computes the PER/LER curves using Stratified Monte Carlo Sampling."""
+    """Computes the PER/LER curves using reweighted Stratified Monte Carlo Sampling."""
     if exclude is None:
         exclude = []
 
@@ -159,7 +164,7 @@ def compute_ler_curves(
         if scenario in exclude:
             continue
 
-        # Compile the Clifft program to compute the Conditional Error Rates.
+        # Compile the Clifft program to compute the Conditional Error Rates (w/ postselected detectors).
         program = StimConversion.to_clifft(
             circuit,
             per=float(0.001),
@@ -167,8 +172,9 @@ def compute_ler_curves(
             deterministic=True,
         )
 
-        # Prepare the specific evaluator strategy for the shots
+        # Prepare the evaluator strategy that will count the logical errors among the shots
         evaluator: AbstractResultsEvaluator = evaluator_factory(circuit, program)
+        # Prepare the postselector that will determine which shots survive
         postselector: AbstractPostselector = postselector_factory(circuit)
 
         start = time.monotonic()

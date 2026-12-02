@@ -31,14 +31,16 @@ from library.utils.clifft.evaluators.abstract_evaluator import (
 
 @dataclass(frozen=True)
 class ExpectationBasedEvaluator(AbstractResultsEvaluator):
-    """Used to evaluate the logical errors.
+    """Evaluator to determine which shots contain an undetected logical error.
 
     A logical error occurs when the decoder corrections fails to turn the state reported
     by the expectation probes into the one described by the provided expectations.
     """
 
     decoders: dict[Pauli, AbstractDecoder]
+    """Decoder for each of the Pauli observables."""
     expectations: np.ndarray
+    """Expectation for each of the Pauli observables."""
 
     @staticmethod
     def build(
@@ -46,8 +48,10 @@ class ExpectationBasedEvaluator(AbstractResultsEvaluator):
         program: clifft.Program,
         expectations: Mapping[str, float],
     ) -> AbstractResultsEvaluator:
+        # Ensure there are three probes available to extract the expectations.
         if program.num_exp_vals < 3:
             raise ValueError("Program does not contain the X/Y/Z expectation probes.")
+        # Ensure the detectors are consistent between the circuit and the program.
         if program.num_detectors != circuit.num_detectors:
             raise ValueError("Program and circuit do not have the same detectors.")
 
@@ -62,8 +66,6 @@ class ExpectationBasedEvaluator(AbstractResultsEvaluator):
 
     @override
     def evaluate(self, results: clifft.SampleResult) -> np.ndarray:
-        assert results.passed_shots is not None
-
         if (
             results.exp_vals is None
             or np.ndim(results.exp_vals) != 2
@@ -73,17 +75,21 @@ class ExpectationBasedEvaluator(AbstractResultsEvaluator):
                 "Results do not contain enough values of Pauli-expectation probes."
             )
 
-        n = int(results.passed_shots)
-        flips = {basis: np.zeros(n, dtype=np.uint8) for basis in (Pauli.X, Pauli.Z)}
-        for observable, decoder in self.decoders.items():
-            flips[observable] = decoder.decode(results.detectors)
+        flips = {
+            observable: self.decoders[observable]
+            .decode(results.detectors)
+            .astype(np.int8)
+            for observable in (Pauli.X, Pauli.Z)
+        }
 
-        flip_x = flips[Pauli.X].astype(np.int8)
-        flip_z = flips[Pauli.Z].astype(np.int8)
-        decoded = results.exp_vals[:, :3] * np.column_stack(
-            [1 - 2 * flip_x, 1 - 2 * (flip_x ^ flip_z), 1 - 2 * flip_z]
+        corrected = results.exp_vals[:, :3] * np.column_stack(
+            [
+                1 - 2 * flips[Pauli.X],
+                1 - 2 * (flips[Pauli.X] ^ flips[Pauli.Z]),
+                1 - 2 * flips[Pauli.Z],
+            ]
         )
 
         return np.asarray(
-            ~np.isclose(decoded, self.expectations, atol=1e-6).all(axis=1), dtype=bool
+            ~np.isclose(corrected, self.expectations, atol=1e-6).all(axis=1), dtype=bool
         )

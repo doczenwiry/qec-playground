@@ -29,16 +29,25 @@ __all__ = ["MatchingDecoder"]
 
 @dataclass(frozen=True)
 class MatchingDecoder(AbstractDecoder):
+    """Abstracts the details of working with a PyMatching decoder for convenience."""
+
     observable: Pauli
+    """The observable that this decoder is working on."""
     graph: pymatching.Matching
+    """The graph of error mechanisms that this decoder will be using."""
     decoded_detectors: np.ndarray
+    """The detectors whose events this decoder will rely on."""
 
     @override
     @staticmethod
     def build(circuit: stim.Circuit, observable: Pauli) -> MatchingDecoder:
         if observable not in (Pauli.X, Pauli.Z):
             raise ValueError("Can only build Decoder for Pauli X or Z observables.")
+
+        # Extract the detectors from the circuit
         detectors = StimConversion.parse_detectors(circuit)
+
+        # Store the detectors that are relevant to this decoder
         decoded = np.array(
             [
                 d.index
@@ -47,10 +56,14 @@ class MatchingDecoder(AbstractDecoder):
             ],
             dtype=int,
         )
+        # Store the detectors that this decoder must ignore
         excluded = np.array([d.is_postselected for d in detectors], dtype=bool)
+
+        # Build the matching graph this decoder must operate on
         graph = MatchingDecoder.build_graph(
-            circuit, decoded, excluded, observable_node=False
+            circuit, decoded, excluded, encode_observable_as_node=False
         )
+
         return MatchingDecoder(observable, graph, decoded)
 
     @staticmethod
@@ -58,57 +71,77 @@ class MatchingDecoder(AbstractDecoder):
         circuit: stim.Circuit,
         decoded: np.ndarray,
         excluded: np.ndarray,
-        observable_node: bool,
+        encode_observable_as_node: bool,
     ) -> pymatching.Matching:
         """Graph on the `decoded` detectors, skipping every error touching an `excluded` one.
-        With observable_node, observable flips become edges to node len(decoded) instead of fault_ids."""
+
+        Args:
+            circuit: the circuit on which the decoding will be performed.
+            decoded: the detectors whose events will be decoded.
+            excluded: the detectors that must be ignored by this decoder.
+            encode_observable_as_node: whether the graph should contain the observable as a node rather than use fault_ids.
+
+        """
+
         if len(decoded) == 0:
             raise ValueError("No detectors suitable for a decoder found.")
 
+        # Renumber the old detector identifiers within a range starting from 0.
         mapping = {int(old): new for new, old in enumerate(decoded)}
-        node = len(decoded) if observable_node else None
+        # Assign the identifier to the observable node if required
+        node = len(decoded) if encode_observable_as_node else None
+
+        # Build the DEM for this problem.
         dem = StimConversion.to_stim(circuit, per=1e-3).detector_error_model(
             decompose_errors=True, ignore_decomposition_failures=True
         )
         graph = pymatching.Matching()
 
+        # Build the graph from the DEM
         for instruction in dem.flattened():
             if instruction.type == "error":
+                # Separate the components of the error mechanism (i.e. D*, L*)
                 components = AbstractDecoder._split_components(
                     instruction.targets_copy()
                 )
+
+                # If the error mechanism contains no excluded detector and all its components
+                # only involve the decoded detectors, add all those components to the graph.
                 if not any(excluded[d] for ds, _ in components for d in ds):
-                    for ds, observables in components:
+                    for ds, os in components:
                         inside = [d in mapping for d in ds]
                         if ds and all(inside):
                             MatchingDecoder._add_component(
                                 graph,
                                 [mapping[d] for d in ds],
-                                observables,
+                                os,
                                 instruction.args_copy()[0],
                                 node,
                             )
                         elif any(inside):
                             raise ValueError(
-                                f"Component {ds} straddles the decoded graph."
+                                f"Component {ds} of error mechanism straddles the decoded graph."
                             )
 
-        nodes = len(decoded) + int(observable_node)
+        # Ensure the observable_node is included in the graph by adding a boundary edge to it.
+        nodes = len(decoded) + int(encode_observable_as_node)
         if graph.num_detectors < nodes:
             graph.add_boundary_edge(nodes - 1, weight=1e9)
+
         return graph
 
     @override
     def decode(self, detection_events: np.ndarray) -> np.ndarray:
-        """Per shot, the predicted flip of this decoder's logical observable."""
+        """Per shot, the flip of the logical observable predicted by the decoder."""
         predictions = cast(
             np.ndarray,
             self.graph.decode_batch(detection_events[:, self.decoded_detectors]),
         )
-        flips = np.zeros(len(detection_events), dtype=np.uint8)
+
         if predictions.shape[1] > 0:
-            flips = predictions[:, 0].astype(np.uint8)
-        return flips
+            return predictions[:, 0].astype(np.uint8)
+        else:
+            return np.zeros(len(detection_events), dtype=np.uint8)
 
     @staticmethod
     def _add_component(
@@ -120,6 +153,7 @@ class MatchingDecoder(AbstractDecoder):
     ):
         if len(detectors) > 2:
             raise ValueError(f"Non-graphlike error on decoded detectors {detectors}.")
+
         flips = len(observables) % 2 == 1
         if observable_node is not None and flips and len(detectors) == 2:
             raise ValueError(

@@ -36,6 +36,7 @@ class AbstractDecoder(ABC):
     def _split_components(
         targets: list[stim.DemTarget],
     ) -> list[tuple[list[int], set[int]]]:
+        """Split a list of DEM targets into its components."""
         components: list[tuple[list[int], set[int]]] = [([], set())]
         for target in targets:
             if target.is_separator():

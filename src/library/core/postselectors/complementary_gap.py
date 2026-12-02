@@ -30,20 +30,27 @@ _DECIBELS_PER_NEPER = 10 / np.log(10)
 @dataclass(frozen=True)
 class ComplementaryGapPostselector(AbstractPostselector):
     graphs: dict[Pauli, tuple[pymatching.Matching, np.ndarray]]
+    """The graphs together with their """
     gap_threshold: float = 0.0
 
     @staticmethod
     def build(
         circuit: stim.Circuit, gap_threshold: float = 0.0
     ) -> AbstractPostselector:
+
+        # Extract the detectors from the circuit
         detectors = StimConversion.parse_detectors(circuit)
+
+        # Store the detectors that this decoder must ignore
         excluded = np.array(
             [not d.is_complementary_gap or d.is_postselected for d in detectors],
             dtype=bool,
         )
         graphs: dict[Pauli, tuple[pymatching.Matching, np.ndarray]] = {}
+
+        # Build the graphs with their window of detectors for both observables.
         for observable in (Pauli.X, Pauli.Z):
-            window = np.array(
+            decoded = np.array(
                 [
                     d.index
                     for d in detectors
@@ -54,15 +61,18 @@ class ComplementaryGapPostselector(AbstractPostselector):
                 dtype=int,
             )
             graph = MatchingDecoder.build_graph(
-                circuit, window, excluded, observable_node=True
+                circuit, decoded, excluded, encode_observable_as_node=True
             )
+
+            # Ensure the observable can be flipped by some error mechanism.
             if not any(
-                b is not None and len(window) in (a, b) for a, b, _ in graph.edges()
+                b is not None and len(decoded) in (a, b) for a, b, _ in graph.edges()
             ):
                 raise ValueError(
                     f"No error mechanism flips the {observable.name} observable: the gap is undefined."
                 )
-            graphs[observable] = (graph, window)
+            graphs[observable] = (graph, decoded)
+
         return ComplementaryGapPostselector(graphs=graphs, gap_threshold=gap_threshold)
 
     @override
