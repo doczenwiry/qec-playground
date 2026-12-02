@@ -316,11 +316,12 @@ class SurfaceCodePatch:
         measure: Optional[Pauli] = None,
         inactive: Callable[[tuple[float, float]], bool] = lambda _: False,
         prefix: str = "",
+        tag: str = "",
     ):
         if moment is None:
             for mmt in SurfaceCodePatch.MOMENTS:
                 self.append_round_6steps(
-                    circuit, mmt, prepare, measure, inactive, prefix
+                    circuit, mmt, prepare, measure, inactive, prefix, tag
                 )
                 circuit.append_tick()
             return
@@ -366,7 +367,7 @@ class SurfaceCodePatch:
                             f"{prefix}:{stabilizer}{qi}", qa
                         )
                         measured.append(qa)
-                    circuit.append(f"M{stabilizer}", measured)
+                    circuit.append(f"M{stabilizer}", measured, tag=tag)
                 if measure:
                     measured_data = []
                     for dl, (dq, di) in self.__get_qubits("D", inactive):

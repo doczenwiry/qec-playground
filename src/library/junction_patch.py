@@ -107,6 +107,7 @@ class JunctionPatch:
         moment: int,
         prefix: str = "JCT:R",
         recovered_stabilizers: bool = False,
+        tag: str = "",
     ):
         match moment:
             case 0:
@@ -151,7 +152,7 @@ class JunctionPatch:
                 for qi, qz in enumerate(self.z_ancilla.values()):
                     self.__physical_qubits.record_measurement(f"{prefix}:Z{qi}", qz)
                 if recovered_stabilizers:
-                    circuit.append("MX", self.x_ancilla.values())
+                    circuit.append("MX", self.x_ancilla.values(), tag=tag)
                     for qi, qx in enumerate(self.x_ancilla.values()):
                         self.__physical_qubits.record_measurement(f"{prefix}:X{qi}", qx)
 

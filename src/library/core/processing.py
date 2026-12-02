@@ -27,6 +27,7 @@ NOISELESS: str = "noiseless"
 MSC_PREFIX = "msc:"
 MSC_X_CORRECTIONS = "x-corrections"
 MSC_Z_CORRECTIONS = "z-corrections"
+MSC_STABILIZERS = "magic-stabilizers"
 MSC_OBSERVABLE = "observable"
 BASIS_PREFIX = "basis:"
 PROXY_PREFIX = "proxy:"
@@ -325,7 +326,10 @@ class StimConversion:
                         noisy.append(instruction)
                     else:
                         noisy.append(
-                            instruction.name, instruction.targets_copy(), arg=per
+                            instruction.name,
+                            instruction.targets_copy(),
+                            arg=per,
+                            tag=instruction.tag,
                         )
                 if gate.is_reset:
                     if not gate.produces_measurements:

@@ -20,6 +20,7 @@ from library.core.processing import (
     MSC_X_CORRECTIONS,
     MSC_Z_CORRECTIONS,
     MSC_OBSERVABLE,
+    MSC_STABILIZERS,
 )
 from library.junction_patch import JunctionPatch
 from library.core.qubit_array import QubitArray
@@ -305,13 +306,18 @@ class MagicStateCultivation:
         for mmt in self.steane.DESTRUCTION_MOMENTS:
             self.steane.append_destruction(circuitry, moment=mmt, prefix="STN:TPT2")
             self.__junction.append_syndrome(
-                circuitry, moment=mmt, prefix="JCT:TPT2", recovered_stabilizers=True
+                circuitry,
+                moment=mmt,
+                prefix="JCT:TPT2",
+                recovered_stabilizers=True,
+                tag=MSC_STABILIZERS,
             )
             self.source.append_round_6steps(
                 circuitry,
                 moment=mmt,
                 prefix="SRC:TPT2",
                 inactive=self.__inactive_source,
+                tag=MSC_STABILIZERS,
             )
             circuitry.append_tick()
 
