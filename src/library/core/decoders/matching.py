@@ -40,7 +40,11 @@ class MatchingDecoder(AbstractDecoder):
 
     @override
     @staticmethod
-    def build(circuit: stim.Circuit, observable: Pauli) -> MatchingDecoder:
+    def build(
+        circuit: stim.Circuit,
+        observable: Pauli,
+        dem: Optional[stim.DetectorErrorModel] = None,
+    ) -> MatchingDecoder:
         if observable not in (Pauli.X, Pauli.Z):
             raise ValueError("Can only build Decoder for Pauli X or Z observables.")
 
@@ -59,8 +63,13 @@ class MatchingDecoder(AbstractDecoder):
         # Store the detectors that this decoder must ignore
         excluded = np.array([d.is_postselected for d in detectors], dtype=bool)
 
+        if dem is None:
+            dem = StimConversion.to_stim(circuit, per=1e-3).detector_error_model(
+                decompose_errors=True, ignore_decomposition_failures=True
+            )
+
         # Build the matching graph this decoder must operate on
-        graph = MatchingDecoder.build_graph(circuit, decoded, excluded)
+        graph = MatchingDecoder.build_graph(circuit, decoded, excluded, dem=dem)
 
         return MatchingDecoder(observable, graph, decoded)
 
@@ -70,6 +79,7 @@ class MatchingDecoder(AbstractDecoder):
         decoded: np.ndarray,
         excluded: np.ndarray,
         encoded_observable: Optional[int] = None,
+        dem: Optional[stim.DetectorErrorModel] = None,
     ) -> pymatching.Matching:
         """Graph on the `decoded` detectors, skipping every error touching an `excluded` one.
 
@@ -90,9 +100,10 @@ class MatchingDecoder(AbstractDecoder):
         node = len(decoded) if encoded_observable is not None else None
 
         # Build the DEM for this problem.
-        dem = StimConversion.to_stim(circuit, per=1e-3).detector_error_model(
-            decompose_errors=True, ignore_decomposition_failures=True
-        )
+        if dem is None:
+            dem = StimConversion.to_stim(circuit, per=1e-3).detector_error_model(
+                decompose_errors=True, ignore_decomposition_failures=True
+            )
         graph = pymatching.Matching()
 
         # Build the graph from the DEM

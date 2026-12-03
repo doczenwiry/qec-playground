@@ -179,6 +179,26 @@ class StimConversion:
         }
 
     @staticmethod
+    def _remap_cached(
+        t: stim.GateTarget,
+        mapping: dict[int, int],
+        cache: dict[tuple[int, bool, bool, bool, bool], stim.GateTarget],
+    ) -> stim.GateTarget:
+        remapped = t
+        if t.is_qubit_target or t.is_x_target or t.is_y_target or t.is_z_target:
+            key = (
+                t.value,
+                t.is_x_target,
+                t.is_y_target,
+                t.is_z_target,
+                t.is_inverted_result_target,
+            )
+            if key not in cache:
+                cache[key] = StimConversion._remap_target(t, mapping)
+            remapped = cache[key]
+        return remapped
+
+    @staticmethod
     def _remap_target(t: stim.GateTarget, mapping: dict[int, int]) -> stim.GateTarget:
         remapped = t
         if t.is_x_target:
@@ -199,10 +219,13 @@ class StimConversion:
     def compact_qubits(
         circuit: stim.Circuit, extra: Iterable[int] = ()
     ) -> tuple[stim.Circuit, dict[int, int]]:
+        cache: dict[tuple[int, bool, bool, bool, bool], stim.GateTarget] = {}
+        flattened = circuit.flattened()
+
         used = sorted(
             {
                 t.value
-                for ins in circuit.flattened()
+                for ins in flattened
                 for t in ins.targets_copy()
                 if t.is_qubit_target or t.is_x_target or t.is_y_target or t.is_z_target
             }
@@ -210,12 +233,12 @@ class StimConversion:
         )
         mapping = {q: i for i, q in enumerate(used)}
         compact = stim.Circuit()
-        for ins in circuit.flattened():
+        for ins in flattened:
             compact.append(
                 stim.CircuitInstruction(
                     ins.name,
                     [
-                        StimConversion._remap_target(t, mapping)
+                        StimConversion._remap_cached(t, mapping, cache)
                         for t in ins.targets_copy()
                     ],
                     ins.gate_args_copy(),

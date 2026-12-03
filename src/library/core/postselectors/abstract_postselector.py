@@ -13,8 +13,19 @@
 #   limitations under the License.
 
 from abc import ABC, abstractmethod
+from typing import Protocol, Optional
 
 import numpy as np
+import stim
+
+
+class PostselectorFactory(Protocol):
+    def __call__(
+        self,
+        circuit: stim.Circuit,
+        *,
+        dem: Optional[stim.DetectorErrorModel] = None,
+    ) -> AbstractPostselector: ...
 
 
 class AbstractPostselector(ABC):

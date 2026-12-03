@@ -13,6 +13,7 @@
 #   limitations under the License.
 
 from dataclasses import dataclass
+from typing import Optional, override
 
 import clifft
 import numpy as np
@@ -32,16 +33,26 @@ class ObservableBasedEvaluator(AbstractResultsEvaluator):
 
     @staticmethod
     def build(
-        circuit: stim.Circuit, program: clifft.Program, index: int = 0
+        circuit: stim.Circuit,
+        program: clifft.Program,
+        index: int = 0,
+        dem: Optional[stim.DetectorErrorModel] = None,
     ) -> AbstractResultsEvaluator:
         detectors = StimConversion.parse_detectors(circuit)
         decoded = np.array(
             [d.index for d in detectors if not d.is_postselected], dtype=int
         )
         excluded = np.array([d.is_postselected for d in detectors], dtype=bool)
-        graph = MatchingDecoder.build_graph(circuit, decoded, excluded)
+
+        if dem is None:
+            dem = StimConversion.to_stim(circuit, per=1e-3).detector_error_model(
+                decompose_errors=True, ignore_decomposition_failures=True
+            )
+
+        graph = MatchingDecoder.build_graph(circuit, decoded, excluded, dem=dem)
         return ObservableBasedEvaluator(graph, decoded, index)
 
+    @override
     def evaluate(self, results) -> np.ndarray:
         detectors = np.asarray(results.detectors)[:, self.decoded]
 

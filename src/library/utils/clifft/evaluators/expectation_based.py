@@ -15,7 +15,7 @@
 import clifft
 import numpy as np
 
-from typing import override, Mapping
+from typing import override, Mapping, Optional
 
 from dataclasses import dataclass
 
@@ -24,6 +24,7 @@ import stim
 from library.core.common import Pauli
 from library.core.decoders.abstract_decoder import AbstractDecoder
 from library.core.decoders.matching import MatchingDecoder
+from library.core.processing import StimConversion
 from library.utils.clifft.evaluators.abstract_evaluator import (
     AbstractResultsEvaluator,
 )
@@ -47,6 +48,7 @@ class ExpectationBasedEvaluator(AbstractResultsEvaluator):
         circuit: stim.Circuit,
         program: clifft.Program,
         expectations: Mapping[str, float],
+        dem: Optional[stim.DetectorErrorModel] = None,
     ) -> AbstractResultsEvaluator:
         # Ensure there are three probes available to extract the expectations.
         if program.num_exp_vals < 3:
@@ -55,9 +57,14 @@ class ExpectationBasedEvaluator(AbstractResultsEvaluator):
         if program.num_detectors != circuit.num_detectors:
             raise ValueError("Program and circuit do not have the same detectors.")
 
+        if dem is None:
+            dem = StimConversion.to_stim(circuit, per=1e-3).detector_error_model(
+                decompose_errors=True, ignore_decomposition_failures=True
+            )
+
         decoders: dict[Pauli, AbstractDecoder] = {}
         for observable in (Pauli.X, Pauli.Z):
-            decoders[observable] = MatchingDecoder.build(circuit, observable)
+            decoders[observable] = MatchingDecoder.build(circuit, observable, dem=dem)
 
         return ExpectationBasedEvaluator(
             decoders=decoders,

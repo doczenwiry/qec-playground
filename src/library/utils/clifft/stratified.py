@@ -13,7 +13,7 @@
 #   limitations under the License.
 
 import os
-from typing import Optional, Callable
+from typing import Optional
 
 import clifft
 import numpy as np
@@ -24,8 +24,14 @@ import stim
 from scipy.stats import binom
 
 from library.core.processing import StimConversion
-from library.utils.clifft.evaluators.abstract_evaluator import AbstractResultsEvaluator
-from library.core.postselectors.abstract_postselector import AbstractPostselector
+from library.utils.clifft.evaluators.abstract_evaluator import (
+    AbstractResultsEvaluator,
+    EvaluatorFactory,
+)
+from library.core.postselectors.abstract_postselector import (
+    AbstractPostselector,
+    PostselectorFactory,
+)
 
 __all__ = ["compute_ler_curves"]
 
@@ -135,10 +141,8 @@ def _compute_stratum_data(
 # cfr. https://unitaryfoundation.github.io/clifft/stable/guide/importance-sampling-tutorial/
 def compute_ler_curves(
     scenarios: dict[str, stim.Circuit],
-    evaluator_factory: Callable[
-        [stim.Circuit, clifft.Program], AbstractResultsEvaluator
-    ],
-    postselector_factory: Callable[[stim.Circuit], AbstractPostselector],
+    evaluator_factory: EvaluatorFactory,
+    postselector_factory: PostselectorFactory,
     shots_per_stratum: float = 1e6,
     shots_per_batch: float = 1e6,
     max_errors: float = np.inf,
@@ -172,10 +176,15 @@ def compute_ler_curves(
             deterministic=True,
         )
 
+        dem = StimConversion.to_stim(circuit, per=1e-3).detector_error_model(
+            decompose_errors=True, ignore_decomposition_failures=True
+        )
         # Prepare the evaluator strategy that will count the logical errors among the shots
-        evaluator: AbstractResultsEvaluator = evaluator_factory(circuit, program)
+        evaluator: AbstractResultsEvaluator = evaluator_factory(
+            circuit, program, dem=dem
+        )
         # Prepare the postselector that will determine which shots survive
-        postselector: AbstractPostselector = postselector_factory(circuit)
+        postselector: AbstractPostselector = postselector_factory(circuit, dem=dem)
 
         start = time.monotonic()
         print(f"Computing Conditional Error Rates for {scenario} ...")

@@ -13,7 +13,7 @@
 #   limitations under the License.
 
 from dataclasses import dataclass
-from typing import override
+from typing import override, Optional
 
 import itertools
 import numpy as np
@@ -36,7 +36,9 @@ class ComplementaryGapPostselector(AbstractPostselector):
 
     @staticmethod
     def build(
-        circuit: stim.Circuit, gap_threshold: float = 0.0
+        circuit: stim.Circuit,
+        gap_threshold: float = 0.0,
+        dem: Optional[stim.DetectorErrorModel] = None,
     ) -> AbstractPostselector:
 
         # Extract the detectors from the circuit
@@ -64,6 +66,11 @@ class ComplementaryGapPostselector(AbstractPostselector):
                 "No MSC identifier found: the complementary gap is undefined."
             )
 
+        if dem is None:
+            dem = StimConversion.to_stim(circuit, per=1e-3).detector_error_model(
+                decompose_errors=True, ignore_decomposition_failures=True
+            )
+
         # Build the graphs with their window of detectors for each cultivation and basis.
         for identifier, observable in itertools.product(
             identifiers, (Pauli.X, Pauli.Z)
@@ -80,10 +87,7 @@ class ComplementaryGapPostselector(AbstractPostselector):
                 dtype=int,
             )
             graph = MatchingDecoder.build_graph(
-                circuit,
-                decoded,
-                excluded,
-                encoded_observable=identifier,
+                circuit, decoded, excluded, encoded_observable=identifier, dem=dem
             )
 
             # Ensure the observable can be flipped by some error mechanism.

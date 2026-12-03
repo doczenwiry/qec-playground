@@ -13,9 +13,21 @@
 #   limitations under the License.
 
 from abc import ABC, abstractmethod
+from typing import Protocol, Optional
 
 import numpy as np
 import clifft
+import stim
+
+
+class EvaluatorFactory(Protocol):
+    def __call__(
+        self,
+        circuit: stim.Circuit,
+        program: clifft.Program,
+        *,
+        dem: Optional[stim.DetectorErrorModel] = None,
+    ) -> AbstractResultsEvaluator: ...
 
 
 class AbstractResultsEvaluator(ABC):
