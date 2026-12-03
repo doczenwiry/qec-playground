@@ -12,7 +12,7 @@
 #   See the License for the specific language governing permissions and
 #   limitations under the License.
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional, Iterable
 
 import itertools
@@ -86,6 +86,86 @@ class StimConversion:
                         flags |= DetectorTag[tag.upper().replace("-", "_")]
                 detectors.append(TaggedDetector(len(detectors), flags, basis, msc))
         return detectors
+
+    @staticmethod
+    def infer_bases(
+        circuit: stim.Circuit, detectors: list[TaggedDetector]
+    ) -> list[TaggedDetector]:
+        """Give each detector without a basis the basis of the cultivation it is matched with.
+
+        Complementary gap detectors of the same cultivation joined by graphlike error components
+        form clusters; each one takes the basis of its tagged detectors when they all agree.
+        """
+        dem = StimConversion.to_stim(circuit, per=1e-3).detector_error_model(
+            decompose_errors=True, ignore_decomposition_failures=True
+        )
+        cluster = list(range(len(detectors)))
+
+        def root(d: int) -> int:
+            while cluster[d] != d:
+                d = cluster[d]
+            return d
+
+        for instruction in dem.flattened():
+            if instruction.type == "error":
+                component: list[int] = []
+                for t in [*instruction.targets_copy(), stim.target_separator()]:
+                    if t.is_relative_detector_id():
+                        component.append(t.val)
+                    elif t.is_separator():
+                        pair = [detectors[d] for d in component]
+                        if (
+                            len(pair) == 2
+                            and pair[0].msc == pair[1].msc is not None
+                            and all(d.is_complementary_gap for d in pair)
+                        ):
+                            cluster[root(component[0])] = root(component[1])
+                        component = []
+        bases: dict[int, set[Pauli]] = {}
+        for d in detectors:
+            if d.basis is not None:
+                bases.setdefault(root(d.index), set()).add(d.basis)
+        agreed = {r: b.pop() for r, b in bases.items() if len(b) == 1}
+        return [
+            replace(d, basis=agreed.get(root(d.index))) if d.basis is None else d
+            for d in detectors
+        ]
+
+    @staticmethod
+    def tag_bases(
+        circuit: stim.Circuit, detectors: list[TaggedDetector]
+    ) -> stim.Circuit:
+        """Copy of the circuit whose DETECTORs without a basis carry the one of `detectors`."""
+
+        def tag(source: stim.Circuit, first: int) -> stim.Circuit:
+            result, index = stim.Circuit(), first
+            for instruction in source:
+                if isinstance(instruction, stim.CircuitRepeatBlock):
+                    body = instruction.body_copy()
+                    result.append(
+                        stim.CircuitRepeatBlock(
+                            instruction.repeat_count, tag(body, index)
+                        )
+                    )
+                    index += body.num_detectors * instruction.repeat_count
+                elif instruction.name == "DETECTOR":
+                    basis, tags = detectors[index].basis, instruction.tag
+                    if basis is not None and "basis:" not in tags:
+                        tags = ",".join(t for t in (tags, f"basis:{basis.name}") if t)
+                    result.append(
+                        stim.CircuitInstruction(
+                            "DETECTOR",
+                            instruction.targets_copy(),
+                            instruction.gate_args_copy(),
+                            tag=tags,
+                        )
+                    )
+                    index += 1
+                else:
+                    result.append(instruction)
+            return result
+
+        return tag(circuit, 0)
 
     @staticmethod
     def used_qubits(circuit: stim.Circuit) -> set[int]:
