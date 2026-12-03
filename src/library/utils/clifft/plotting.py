@@ -22,6 +22,7 @@ import pandas
 def plot_logical_error_rates(
     results_ler: dict[str, pandas.DataFrame],
     results_cer: dict[str, pandas.DataFrame],
+    title: Optional[str] = None,
     label: Optional[str] = None,
     noise_levels: Optional[np.ndarray] = None,
     estimate_distance: bool = True,
@@ -81,7 +82,7 @@ def plot_logical_error_rates(
     ler_ax.set_xlabel("Physical error rate")
     ler_ax.set_ylabel("Logical error rate")
     ler_ax.legend(loc="lower right")
-    ler_ax.set_title("Postselected Error rates")
+    ler_ax.set_title(title or "Error rates")
 
     fig.set_dpi(120)
     fig.tight_layout()

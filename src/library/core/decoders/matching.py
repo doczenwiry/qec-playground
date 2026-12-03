@@ -88,6 +88,7 @@ class MatchingDecoder(AbstractDecoder):
             decoded: the detectors whose events will be decoded.
             excluded: the detectors that must be ignored by this decoder.
             encoded_observable: the index of the observable to encode as a node of the graph, if any.
+            dem: a DetectorErrorModel to use for the circuit.
 
         """
 
