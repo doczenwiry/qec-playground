@@ -1,0 +1,2 @@
+k,scenario,circuit_hash,total_shots,discarded_shots,surviving_shots,logical_errors,logical_error_rate,logical_error_rate_wald_ci
+31,Expanded,9fa7c2baa417cc5f131ce2ed03dfbaff8ff9cb459784103b26af09a7a5e4b300,1000000000.0,999999989.0,11.0,0.0,0.0,0.0

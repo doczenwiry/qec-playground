@@ -11,12 +11,15 @@
 #   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #   See the License for the specific language governing permissions and
 #   limitations under the License.
+
 from pathlib import Path
 from typing import Optional
 
 import matplotlib.pyplot as plt
+import matplotlib.transforms as tsf
 import numpy as np
 import pandas
+from matplotlib.patches import Rectangle
 
 
 def _load_dataframe(
@@ -145,6 +148,7 @@ def load_conditional_error_rates(*filenames: Path) -> pandas.DataFrame:
 
 def plot_conditional_error_rates(
     results: pandas.DataFrame,
+    strata: Optional[range] = None,
     label: Optional[str] = None,
     figsize: tuple[float, float] = (14, 7),
 ):
@@ -157,6 +161,10 @@ def plot_conditional_error_rates(
     for index, scenario in enumerate(scenarios):
         cer_ax = axes[index]
         cer_data = results[results["scenario"] == scenario]
+
+        ks = strata or range(int(cer_data.index.min()), int(cer_data.index.max()) + 1)
+        missing = [k for k in ks if k not in cer_data.index]
+
         color = f"C{index}"
         cer_ax.errorbar(
             cer_data.index,
@@ -168,7 +176,8 @@ def plot_conditional_error_rates(
             capsize=3,
         )
 
-        cer_ax.set_xticks(cer_data.index.astype(int))
+        cer_ax.set_xticks(list(ks))
+        cer_ax.set_xlim(ks.start - 0.5, ks.stop - 0.5)
         cer_ax.set_xlabel("Number of faults [k]")
         cer_ax.set_ylabel("Logical error rate")
         cer_ax.tick_params(axis="y")
@@ -176,6 +185,36 @@ def plot_conditional_error_rates(
         identifier = (f"{label} {index} - " if label is not None else "") + scenario
         cer_ax.set_title(identifier)
         cer_ax.grid(axis="y", alpha=0.3)
+
+        transform = tsf.blended_transform_factory(cer_ax.transData, cer_ax.transAxes)
+        for k in missing:
+            cer_ax.add_patch(
+                Rectangle(
+                    (k - 0.333, 0.02),
+                    0.666,
+                    0.96,
+                    transform=transform,
+                    facecolor="lightgray",
+                    hatch="///",
+                    hatchcolor="red",
+                    edgecolor="red",
+                    linewidth=1,
+                    zorder=1,
+                )
+            )
+            cer_ax.text(
+                k,
+                0.5,
+                "No data",
+                transform=transform,
+                ha="center",
+                va="center",
+                rotation=90,
+                fontsize=9,
+                color="red",
+                zorder=2,
+                bbox=dict(facecolor="lightgray", edgecolor="none", pad=2),
+            )
 
         counts = cer_data["logical_errors"]
         cnt_ax = cer_ax.twinx()
