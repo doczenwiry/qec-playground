@@ -546,8 +546,8 @@ CX 33 67 47 78 60 25 62 27 64 29 68 34 70 36 75 42 77 44 79 48 81 50 19 55 21 56
 TICK
 MX 59 53 58 66 65 57 52
 M 54 67 78
-MX 60 62 64 68 70 72 75 77 79 81 83
-M 55 56 61 63 69 71 74 76 80 82 84 85
+MX[magic-stabilizers] 60 62 64 68 70 72 75 77 79 81 83
+M[magic-stabilizers] 55 56 61 63 69 71 74 76 80 82 84 85
 TICK
 DETECTOR[msc:1,postselected,basis:X](6.5, 2.5, 64) rec[-111]
 DETECTOR[msc:1,postselected,basis:Z](5.5, 2.5, 64) rec[-108]

@@ -11,9 +11,11 @@
 #   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #   See the License for the specific language governing permissions and
 #   limitations under the License.
-
+import hashlib
 import os
-from typing import Optional
+from datetime import datetime
+from pathlib import Path
+from typing import Optional, Iterable
 
 import clifft
 import numpy as np
@@ -33,24 +35,29 @@ from library.core.postselectors.abstract_postselector import (
     PostselectorFactory,
 )
 
-__all__ = ["compute_ler_curves"]
+__all__ = ["compute_cer_curves", "compute_ler_curves"]
 
 
 SEED = 42
 
 
-def _compute_stratum_data(
+def _compute_cer_curve(
+    scenario: str,
+    circuit: stim.Circuit,
     program: clifft.Program,
     evaluator: AbstractResultsEvaluator,
     postselector: AbstractPostselector,
-    workers: int,
-    strata_count: int,
+    strata: Iterable[int],
     shots_per_stratum: float,
     shots_per_batch: float = 1e6,
     max_errors: float = np.inf,
+    workers: int = (os.cpu_count() or 2) - 1,
 ) -> pandas.DataFrame:
-    strata = pandas.DataFrame(
+    """Compute the Conditional Error Rates."""
+    results_cer = pandas.DataFrame(
         {
+            "scenario": pandas.Series(dtype=str),
+            "circuit_hash": pandas.Series(dtype=str),
             "total_shots": pandas.Series(dtype=float),
             "discarded_shots": pandas.Series(dtype=float),
             "surviving_shots": pandas.Series(dtype=float),
@@ -77,13 +84,15 @@ def _compute_stratum_data(
     ):
         raise ValueError("Noise sites have non-uniform probabilities.")
 
-    for k in range(strata_count + 1):
+    for k in strata:
         total_shots = 0.0
         discarded_shots = 0.0
         surviving_shots = 0.0
         logical_errors = 0.0
-
         batch = 0
+
+        print(f"{'>' if k == 0 else ','}k={k}:", end="")
+        start = time.monotonic()
         while total_shots < shots_per_stratum and logical_errors < max_errors:
             seed = SEED + 250204928 * k + batch
             results = clifft.sample_k_survivors(
@@ -111,63 +120,63 @@ def _compute_stratum_data(
 
             batch += 1
 
+        final = time.monotonic()
+        print(f"{round(final - start, 1)}s", end="")
+
         # Compute the derived statistics
-        if total_shots > 0:
-            logical_error_rate = logical_errors / total_shots
+        if surviving_shots > 0:
+            logical_error_rate = logical_errors / surviving_shots
             logical_error_rate_wald_ci = 1.96 * np.sqrt(
-                logical_error_rate * (1 - logical_error_rate) / total_shots
+                logical_error_rate * (1 - logical_error_rate) / surviving_shots
             )
         else:
             logical_error_rate = np.nan
             logical_error_rate_wald_ci = np.nan
 
         # Append the series for k to the overall DataFrame
-        strata.loc[k] = pandas.Series(
-            {
-                "total_shots": total_shots,
-                "discarded_shots": discarded_shots,
-                "surviving_shots": surviving_shots,
-                "logical_errors": logical_errors,
-                "logical_error_rate": logical_error_rate,
-                "logical_error_rate_wald_ci": logical_error_rate_wald_ci,
-            }
-        )
+        results_cer.loc[k] = {
+            "scenario": scenario,
+            "circuit_hash": hashlib.sha256(str(circuit).encode()).hexdigest(),
+            "total_shots": total_shots,
+            "discarded_shots": discarded_shots,
+            "surviving_shots": surviving_shots,
+            "logical_errors": logical_errors,
+            "logical_error_rate": logical_error_rate,
+            "logical_error_rate_wald_ci": logical_error_rate_wald_ci,
+        }
+    print()
 
-    return strata
+    return results_cer
 
 
-# Based on Clifft's documentation about Importance Sampling
-# cfr. https://unitaryfoundation.github.io/clifft/stable/guide/importance-sampling/
-# cfr. https://unitaryfoundation.github.io/clifft/stable/guide/importance-sampling-tutorial/
-def compute_ler_curves(
+def compute_cer_curves(
     scenarios: dict[str, stim.Circuit],
     evaluator_factory: EvaluatorFactory,
     postselector_factory: PostselectorFactory,
+    strata: Iterable[int],
     shots_per_stratum: float = 1e6,
     shots_per_batch: float = 1e6,
     max_errors: float = np.inf,
-    strata_count: int = 16,
-    noise_levels: Optional[np.ndarray] = None,
-    exclude: Optional[list[str]] = None,
     replace_proxies: bool = False,
-    workers: Optional[int] = None,
-) -> tuple[dict[str, pandas.DataFrame], dict[str, pandas.DataFrame]]:
+    workers: int = (os.process_cpu_count() or 2) - 1,
+    file_tags: Optional[str] = None,
+) -> pandas.DataFrame:
     """Computes the PER/LER curves using reweighted Stratified Monte Carlo Sampling."""
-    if exclude is None:
-        exclude = []
+    results_cer: pandas.DataFrame = pandas.DataFrame(
+        {
+            "scenario": pandas.Series(dtype=str),
+            "circuit_hash": pandas.Series(dtype=str),
+            "total_shots": pandas.Series(dtype=float),
+            "discarded_shots": pandas.Series(dtype=float),
+            "surviving_shots": pandas.Series(dtype=float),
+            "logical_errors": pandas.Series(dtype=float),
+            "logical_error_rate": pandas.Series(dtype=float),
+            "logical_error_rate_wald_ci": pandas.Series(dtype=float),
+        },
+        index=pandas.Index([], dtype=int, name="k"),
+    )
 
-    if workers is None:
-        workers = (os.process_cpu_count() or 2) - 1
-
-    if noise_levels is None:
-        noise_levels = np.logspace(-7, -2, num=11)
-
-    results_ler: dict[str, pandas.DataFrame] = {}
-    results_cer: dict[str, pandas.DataFrame] = {}
     for index, (scenario, circuit) in enumerate(scenarios.items()):
-        if scenario in exclude:
-            continue
-
         # Compile the Clifft program to compute the Conditional Error Rates (w/ postselected detectors).
         program = StimConversion.to_clifft(
             circuit,
@@ -188,11 +197,13 @@ def compute_ler_curves(
 
         start = time.monotonic()
         print(f"Computing Conditional Error Rates for {scenario} ...")
-        strata = _compute_stratum_data(
+        scenario_cer = _compute_cer_curve(
+            scenario,
+            circuit,
             program,
             evaluator=evaluator,
             postselector=postselector,
-            strata_count=strata_count,
+            strata=strata,
             shots_per_stratum=shots_per_stratum,
             shots_per_batch=shots_per_batch,
             max_errors=max_errors,
@@ -201,54 +212,96 @@ def compute_ler_curves(
         final = time.monotonic()
         print(f"> {round(final - start, 2)}s")
 
-        ler = pandas.DataFrame(
-            {
-                "physical_error_rate": pandas.Series(dtype=float),
-                "logical_error_rate": pandas.Series(dtype=float),
-                "logical_error_rate_wald_ci": pandas.Series(dtype=float),
-                "discarded_shots_rate": pandas.Series(dtype=float),
-                "surviving_shots_rate": pandas.Series(dtype=float),
-            }
+        results_cer = pandas.concat([results_cer, scenario_cer])
+
+    if file_tags is not None:
+        directory = Path("results/")
+        directory.mkdir(exist_ok=True)
+        filename = f"results-cer-{datetime.now().strftime('%Y%m%d-%H%M%S')}" + (
+            f"-{file_tags}" if file_tags else ""
+        )
+        results_cer.to_csv(directory / f"{filename}.csv")
+
+    return results_cer
+
+
+# Based on Clifft's documentation about Importance Sampling
+# cfr. https://unitaryfoundation.github.io/clifft/stable/guide/importance-sampling/
+# cfr. https://unitaryfoundation.github.io/clifft/stable/guide/importance-sampling-tutorial/
+def compute_ler_curves(
+    scenario: str,
+    circuit: stim.Circuit,
+    results_cer: pandas.DataFrame,
+    noise_levels: Optional[np.ndarray] = None,
+    replace_proxies: bool = False,
+    file_tags: Optional[str] = None,
+) -> pandas.DataFrame:
+    """Computes the PER/LER curves using reweighted Stratified Monte Carlo Sampling."""
+    if noise_levels is None:
+        noise_levels = np.logspace(-7, -2, num=11)
+
+    results_ler = pandas.DataFrame(
+        {
+            "scenario": pandas.Series(dtype=str),
+            "circuit_hash": pandas.Series(dtype=str),
+            "physical_error_rate": pandas.Series(dtype=float),
+            "logical_error_rate": pandas.Series(dtype=float),
+            "logical_error_rate_wald_ci": pandas.Series(dtype=float),
+            "discarded_shots_rate": pandas.Series(dtype=float),
+            "surviving_shots_rate": pandas.Series(dtype=float),
+        }
+    )
+
+    # Retrieve the relevant CER curve
+    cer_curve = results_cer[results_cer["scenario"] == scenario]
+
+    # Compile the Clifft program to compute the Conditional Error Rates (w/ postselected detectors).
+    program = StimConversion.to_clifft(
+        circuit,
+        per=float(0.001),
+        replace_proxies=replace_proxies,
+        deterministic=True,
+    )
+
+    for per in noise_levels:
+        pmf = pandas.Series(
+            binom.pmf(cer_curve.index, len(program.noise_site_probabilities), per),
+            index=cer_curve.index,
+            name="P(k)",
         )
 
-        for per in noise_levels:
-            pmf = pandas.Series(
-                binom.pmf(strata.index, len(program.noise_site_probabilities), per),
-                index=strata.index,
-                name="P(k)",
-            )
+        total_shots = cer_curve["total_shots"]
+        surviving_rate_k = cer_curve["surviving_shots"] / total_shots.where(
+            total_shots != 0.0
+        )
+        logical_error_rate_k = cer_curve["logical_errors"] / total_shots.where(
+            total_shots != 0.0
+        )
 
-            total_shots = strata["total_shots"]
-            surviving_rate_k = strata["surviving_shots"] / total_shots.where(
-                total_shots != 0.0
-            )
-            logical_error_rate_k = strata["logical_errors"] / total_shots.where(
-                total_shots != 0.0
-            )
+        weighted_logical_error_rate = sum(pmf * logical_error_rate_k)
+        weighted_surviving_rate = sum(pmf * surviving_rate_k)
+        variance = sum(
+            pmf**2 * logical_error_rate_k * (1.0 - logical_error_rate_k) / total_shots
+        )
 
-            weighted_logical_error_rate = sum(pmf * logical_error_rate_k)
-            weighted_surviving_rate = sum(pmf * surviving_rate_k)
-            variance = sum(
-                pmf**2
-                * logical_error_rate_k
-                * (1.0 - logical_error_rate_k)
-                / total_shots
-            )
+        results_ler.loc[len(results_ler)] = {
+            "scenario": scenario,
+            "circuit_hash": hashlib.sha256(str(circuit).encode()).hexdigest(),
+            "physical_error_rate": per,
+            "logical_error_rate": weighted_logical_error_rate / weighted_surviving_rate,
+            "logical_error_rate_wald_ci": 1.96
+            * np.sqrt(variance)
+            / weighted_surviving_rate,
+            "discarded_shots_rate": 1.0 - weighted_surviving_rate / sum(pmf),
+            "surviving_shots_rate": weighted_surviving_rate / sum(pmf),
+        }
 
-            ler.loc[len(ler)] = pandas.Series(
-                {
-                    "physical_error_rate": per,
-                    "logical_error_rate": weighted_logical_error_rate
-                    / weighted_surviving_rate,
-                    "logical_error_rate_wald_ci": 1.96
-                    * np.sqrt(variance)
-                    / weighted_surviving_rate,
-                    "discarded_shots_rate": 1.0 - weighted_surviving_rate / sum(pmf),
-                    "surviving_shots_rate": weighted_surviving_rate / sum(pmf),
-                }
-            )
+    if file_tags is not None:
+        directory = Path("results/")
+        directory.mkdir(exist_ok=True)
+        filename = f"results-ler-{datetime.now().strftime('%Y%m%d-%H%M%S')}" + (
+            f"-{file_tags}" if file_tags else ""
+        )
+        results_ler.to_csv(directory / f"{filename}.csv", index=False)
 
-        results_ler[scenario] = ler
-        results_cer[scenario] = strata
-
-    return results_ler, results_cer
+    return results_ler

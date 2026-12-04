@@ -11,7 +11,7 @@
 #   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #   See the License for the specific language governing permissions and
 #   limitations under the License.
-
+from pathlib import Path
 from typing import Optional
 
 import matplotlib.pyplot as plt
@@ -19,9 +19,46 @@ import numpy as np
 import pandas
 
 
+def _load_dataframe(
+    results: pandas.DataFrame,
+    *filenames: Path,
+):
+    index = results.index.name
+    columns = list(results.columns) if index is None else [index, *results.columns]
+    datatypes = results.dtypes.to_dict()
+    if index is not None:
+        datatypes[index] = results.index.dtype
+
+    for file in filenames:
+        header = list(pandas.read_csv(file, nrows=0).columns)
+        if not set(columns) <= set(header):
+            raise ValueError(f"{file}: expected {columns}, got {header}")
+        df = pandas.read_csv(file, dtype=datatypes, usecols=columns, index_col=index)
+        results = pandas.concat([results, df], ignore_index=index is None)
+
+    return results
+
+
+def load_logical_error_rates(*filenames: Path) -> pandas.DataFrame:
+    return _load_dataframe(
+        pandas.DataFrame(
+            {
+                "scenario": pandas.Series(dtype=str),
+                "circuit_hash": pandas.Series(dtype=str),
+                "physical_error_rate": pandas.Series(dtype=float),
+                "logical_error_rate": pandas.Series(dtype=float),
+                "logical_error_rate_wald_ci": pandas.Series(dtype=float),
+                "discarded_shots_rate": pandas.Series(dtype=float),
+                "surviving_shots_rate": pandas.Series(dtype=float),
+            }
+        ),
+        *filenames,
+    ).sort_values(["scenario"])
+
+
 def plot_logical_error_rates(
-    results_ler: dict[str, pandas.DataFrame],
-    results_cer: dict[str, pandas.DataFrame],
+    results_ler: pandas.DataFrame,
+    results_cer: pandas.DataFrame,
     title: Optional[str] = None,
     label: Optional[str] = None,
     noise_levels: Optional[np.ndarray] = None,
@@ -32,16 +69,14 @@ def plot_logical_error_rates(
 
     fig, ler_ax = plt.subplots(nrows=1, ncols=1, figsize=(14, 5.5))
 
-    scenario_indices = {
-        scenario: index for index, scenario in enumerate(results_ler.keys())
-    }
+    scenarios = results_ler["scenario"].unique()
 
     slopes = (
         _compute_slope_estimate(results_ler, results_cer) if estimate_distance else {}
     )
 
-    for scenario, ler in results_ler.items():
-        index = scenario_indices[scenario]
+    for index, scenario in enumerate(scenarios):
+        ler = results_ler[results_ler["scenario"] == scenario]
         color = f"C{index}"
         identifier = (f"{label} {index} - " if label is not None else "") + scenario
 
@@ -89,29 +124,51 @@ def plot_logical_error_rates(
     plt.show(fig)
 
 
-def plot_stratum_data(
-    results: dict[str, pandas.DataFrame],
+def load_conditional_error_rates(*filenames: Path) -> pandas.DataFrame:
+    return _load_dataframe(
+        pandas.DataFrame(
+            {
+                "scenario": pandas.Series(dtype=str),
+                "circuit_hash": pandas.Series(dtype=str),
+                "total_shots": pandas.Series(dtype=float),
+                "discarded_shots": pandas.Series(dtype=float),
+                "surviving_shots": pandas.Series(dtype=float),
+                "logical_errors": pandas.Series(dtype=float),
+                "logical_error_rate": pandas.Series(dtype=float),
+                "logical_error_rate_wald_ci": pandas.Series(dtype=float),
+            },
+            index=pandas.Index([], dtype=int, name="k"),
+        ),
+        *filenames,
+    ).sort_values(["scenario", "k"])
+
+
+def plot_conditional_error_rates(
+    results: pandas.DataFrame,
     label: Optional[str] = None,
     figsize: tuple[float, float] = (14, 7),
 ):
-    fig, axes = plt.subplots(nrows=len(results), ncols=1, figsize=figsize)
-    if len(results) == 1:
+    scenarios = results["scenario"].unique()
+    scenarios_count = len(scenarios)
+    fig, axes = plt.subplots(nrows=scenarios_count, ncols=1, figsize=figsize)
+    if scenarios_count == 1:
         axes = [axes]
 
-    for index, (scenario, cer) in enumerate(results.items()):
+    for index, scenario in enumerate(scenarios):
         cer_ax = axes[index]
+        cer_data = results[results["scenario"] == scenario]
         color = f"C{index}"
         cer_ax.errorbar(
-            cer.index,
-            cer["logical_error_rate"],
-            yerr=cer["logical_error_rate_wald_ci"],
+            cer_data.index,
+            cer_data["logical_error_rate"],
+            yerr=cer_data["logical_error_rate_wald_ci"],
             color=color,
             zorder=4,
             fmt="o-",
             capsize=3,
         )
 
-        cer_ax.set_xticks(cer.index.astype(int))
+        cer_ax.set_xticks(cer_data.index.astype(int))
         cer_ax.set_xlabel("Number of faults [k]")
         cer_ax.set_ylabel("Logical error rate")
         cer_ax.tick_params(axis="y")
@@ -120,10 +177,14 @@ def plot_stratum_data(
         cer_ax.set_title(identifier)
         cer_ax.grid(axis="y", alpha=0.3)
 
-        counts = cer["logical_errors"]
+        counts = cer_data["logical_errors"]
         cnt_ax = cer_ax.twinx()
         cnt_ax.bar(
-            cer.index, counts.where(counts > 0), color=color, alpha=0.1, width=0.666
+            cer_data.index,
+            counts.where(counts > 0),
+            color=color,
+            alpha=0.1,
+            width=0.666,
         )
         cnt_ax.axhline(1e2, color="red", linestyle="--", alpha=0.4)
         cnt_ax.set_yscale("log")
@@ -136,36 +197,28 @@ def plot_stratum_data(
 
 
 def _compute_slope_estimate(
-    ler_curves: dict[str, pandas.DataFrame],
-    cer_distributions: dict[str, pandas.DataFrame],
+    results_ler: pandas.DataFrame,
+    results_cer: pandas.DataFrame,
     min_errors: int = 50,
     max_per: float = 1e-3,
 ) -> dict[str, tuple[float, float]]:
     """Slope of log(LER) vs log(PER) over points with PER <= max_per and enough logical errors found."""
     slopes: dict[str, tuple[float, float]] = {}
+    errors = results_cer.groupby("scenario")["logical_errors"].sum()
 
-    for scenario, ler in ler_curves.items():
-        if cer_distributions[scenario]["logical_errors"].sum() < min_errors:
-            continue
+    for scenario, ler in results_ler.groupby("scenario", sort=False):
+        points = ler["physical_error_rate"] <= max_per
+        count = np.count_nonzero(points)
 
-        physical_error_rates = ler["physical_error_rate"]
-        points = physical_error_rates <= max_per
-        count = points.sum()
-
-        if count < 2:
-            continue
-
-        x = np.log10(ler.loc[points, "physical_error_rate"])
-        y = np.log10(ler.loc[points, "logical_error_rate"])
-        if count >= 3:
-            coefficients, covariance = np.polyfit(x, y, 1, cov=True)
-            error = float(np.sqrt(covariance[0, 0]))
-        else:
-            coefficients, error = np.polyfit(x, y, 1), float("nan")
-
-        # Thanks, Claude.AI (November 2026)
-        slope = float(coefficients[0])
-        slopes[scenario] = slope, error
+        if errors.get(scenario, 0) >= min_errors and count >= 2:
+            x = np.log10(ler.loc[points, "physical_error_rate"])
+            y = np.log10(ler.loc[points, "logical_error_rate"])
+            if count >= 3:
+                coefficients, covariance = np.polyfit(x, y, 1, cov=True)
+                error = float(np.sqrt(covariance[0, 0]))
+            else:
+                coefficients, error = np.polyfit(x, y, 1), float("nan")
+            slopes[str(scenario)] = float(coefficients[0]), error
 
     return slopes
 
