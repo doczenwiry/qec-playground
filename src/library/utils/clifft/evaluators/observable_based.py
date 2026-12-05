@@ -27,7 +27,7 @@ from library.utils.clifft.evaluators.abstract_evaluator import AbstractResultsEv
 
 @dataclass(frozen=True)
 class ObservableBasedEvaluator(AbstractResultsEvaluator):
-    graph: pymatching.Matching
+    graph: Optional[pymatching.Matching]
     decoded: np.ndarray
     index: int = 0
 
@@ -49,15 +49,18 @@ class ObservableBasedEvaluator(AbstractResultsEvaluator):
                 decompose_errors=True, ignore_decomposition_failures=True
             )
 
-        graph = MatchingDecoder.build_graph(circuit, decoded, excluded, dem=dem)
+        graph = None
+        if len(decoded) > 0:
+            graph = MatchingDecoder.build_graph(circuit, decoded, excluded, dem=dem)
         return ObservableBasedEvaluator(graph, decoded, index)
 
     @override
     def evaluate(self, results) -> np.ndarray:
-        detectors = np.asarray(results.detectors)[:, self.decoded]
+        observables = np.asarray(results.observables)[:, self.index]
 
-        predicted = self.graph.decode_batch(detectors)[:, self.index]
+        predicted = np.zeros_like(observables)
+        if self.graph is not None:
+            detectors = np.asarray(results.detectors)[:, self.decoded]
+            predicted = self.graph.decode_batch(detectors)[:, self.index]
 
-        return np.asarray(
-            predicted != np.asarray(results.observables)[:, self.index], dtype=bool
-        )
+        return np.asarray(predicted != observables, dtype=bool)

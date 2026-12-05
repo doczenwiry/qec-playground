@@ -1,0 +1,9 @@
+scenario,k,complementary_gap,hard_surviving_shots,hard_logical_errors
+Double-check,0,inf,1000000000.0,0.0
+Double-check,1,inf,188464846.0,0.0
+Double-check,2,inf,42125989.0,0.0
+Double-check,3,inf,86045.0,105.0
+Double-check,4,inf,21912.0,101.0
+Double-check,5,inf,9837.0,100.0
+Double-check,6,inf,3299.0,101.0
+Double-check,7,inf,2088.0,107.0

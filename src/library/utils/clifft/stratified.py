@@ -25,6 +25,18 @@ import pandas
 import time
 
 import stim
+from rich.console import Console
+from rich.progress import (
+    Progress,
+    SpinnerColumn,
+    TextColumn,
+    BarColumn,
+    MofNCompleteColumn,
+    TimeElapsedColumn,
+    TimeRemainingColumn,
+    TaskID,
+)
+from rich.table import Column
 from scipy.stats import binom
 
 from library.core.postselectors.complementary_gap import ComplementaryGapPostselector
@@ -49,7 +61,7 @@ def _compute_cer_curve(
     circuit: stim.Circuit,
     program: clifft.Program,
     evaluator: AbstractResultsEvaluator,
-    postselector: ComplementaryGapPostselector,
+    postselector: Optional[ComplementaryGapPostselector],
     strata: Iterable[int],
     shots_per_stratum: float,
     shots_per_batch: float = 1e6,
@@ -62,13 +74,24 @@ def _compute_cer_curve(
             "scenario": pandas.Series(dtype=str),
             "circuit_hash": pandas.Series(dtype=str),
             "total_shots": pandas.Series(dtype=float),
-            "discarded_shots": pandas.Series(dtype=float),
-            "surviving_shots": pandas.Series(dtype=float),
-            "logical_errors": pandas.Series(dtype=float),
+            "hard_gap_discarded_shots": pandas.Series(dtype=float),
+            "hard_gap_surviving_shots": pandas.Series(dtype=float),
+            "hard_gap_logical_errors": pandas.Series(dtype=float),
+            "gap_threshold": pandas.Series(dtype=float),
             "logical_error_rate": pandas.Series(dtype=float),
             "logical_error_rate_wald_ci": pandas.Series(dtype=float),
         },
         index=pandas.Index([], dtype=int, name="k"),
+    )
+
+    results_gap = pandas.DataFrame(
+        {
+            "scenario": pandas.Series(dtype=str),
+            "k": pandas.Series(dtype=int),
+            "complementary_gap": pandas.Series(dtype=float),
+            "hard_surviving_shots": pandas.Series(dtype=float),
+            "hard_logical_errors": pandas.Series(dtype=float),
+        }
     )
 
     # Check that the circuit is deterministic.
@@ -87,117 +110,188 @@ def _compute_cer_curve(
     ):
         raise ValueError("Noise sites have non-uniform probabilities.")
 
-    gap_records: list[dict] = []
-    for k in strata:
-        total_shots = 0.0
-        discarded_shots = 0.0
-        surviving_shots = 0.0
-        logical_errors = 0.0
-        complementary_gaps: Counter[float] = Counter()
+    strata = list(strata)
+    scenario_start = time.monotonic()
+    shots_seen: Counter[int] = Counter()
+    errors_seen: Counter[int] = Counter()
 
-        print(f"{'>' if k == 0 else ','}k={k}:", end="")
-        start = time.monotonic()
-        batch = 0
-        while total_shots < shots_per_stratum and logical_errors < max_errors:
-            seed = SEED + 250204928 * k + batch
-            results = clifft.sample_k_survivors(
-                program,
-                seed=seed,
-                threads=workers,
-                shots=int(shots_per_batch),
-                k=k,
-                keep_records=True,
+    with Progress(
+        SpinnerColumn(finished_text="[green]✓"),
+        TextColumn(
+            "[bold]{task.description}", table_column=Column(width=32, no_wrap=True)
+        ),
+        BarColumn(bar_width=24),
+        MofNCompleteColumn(table_column=Column(width=24, justify="right")),
+        TextColumn(
+            "{task.fields[errors]}", justify="right", table_column=Column(width=32)
+        ),
+        TimeElapsedColumn(table_column=Column(width=8)),
+        TimeRemainingColumn(table_column=Column(width=8)),
+        console=Console(width=160),
+        transient=False,
+    ) as bars:
+        bars.console.print(f"Computing Conditional Error Rates for {scenario} ...")
+
+        scenario_task = bars.add_task(scenario, total=len(strata), errors="")
+
+        tasks: dict[int, TaskID] = {}
+        for k in strata:
+            tasks[k] = bars.add_task(
+                f"  k={k}",
+                total=int(shots_per_stratum),
+                start=False,
+                errors="0 undetected logical error(s)",
             )
 
-            # Ensure that the sampling produced valid results.
-            assert results.total_shots is not None
+        for k in strata:
+            task = tasks[k]
+            bars.start_task(task)
+            start = time.monotonic()
 
-            # Perform the evaluation of which shot contains a logical error
-            errors = evaluator.evaluate(results)
-            # Perform the filtering of which shot survives postselection
-            gaps = postselector.compute_complementary_gaps(results.detectors)
-            surviving = gaps >= postselector.gap_threshold
+            def update_progress(shots: int, errors: int) -> None:
+                shots_seen[k] += shots
+                errors_seen[k] += errors
+                bars.update(
+                    task,
+                    advance=shots,
+                    errors=f"{errors_seen[k]} undetected logical error(s)",
+                )
 
-            # Update the statistics
-            total_shots += results.total_shots
-            surviving_shots += int(surviving.sum())
-            discarded_shots += results.total_shots - int(surviving.sum())
-            logical_errors += int((errors & surviving).sum())
+            total_shots = 0.0
+            surviving_shots = 0.0
+            discarded_shots = 0.0
+            logical_errors = 0.0
+            surviving_gaps: Counter[float] = Counter()
+            logical_errors_gaps: Counter[float] = Counter()
 
-            undetected = errors & surviving
-            bins, counts = np.unique(np.floor(gaps[undetected]), return_counts=True)
-            complementary_gaps.update(dict(zip(bins.tolist(), counts.tolist())))
+            batch = 0
+            while total_shots < shots_per_stratum and logical_errors < max_errors:
+                seed = SEED + 250204928 * k + batch
+                results = clifft.sample_k_survivors(
+                    program,
+                    seed=seed,
+                    threads=workers,
+                    shots=int(shots_per_batch),
+                    k=k,
+                    keep_records=True,
+                )
 
-            batch += 1
+                # Ensure that the sampling produced valid results.
+                assert results.total_shots is not None
 
-        final = time.monotonic()
-        print(f"{round(final - start, 1)}s", end="")
+                # Perform the evaluation of which shot contains a logical error
+                errors = evaluator.evaluate(results)
+                # Perform the filtering of which shot survives postselection
+                gaps = np.full(len(errors), np.inf)
+                surviving = np.ones(len(errors), dtype=bool)
+                if postselector is not None:
+                    gaps = postselector.compute_complementary_gaps(results.detectors)
+                    surviving = gaps >= postselector.gap_threshold
 
-        gap_records.extend(
-            {"scenario": scenario, "k": k, "complementary_gap": g, "count": c}
-            for g, c in sorted(complementary_gaps.items())
+                # Update the statistics
+                total_shots += results.total_shots
+                surviving_shots += int(surviving.sum())
+                discarded_shots += results.total_shots - int(surviving.sum())
+
+                errors_found = int((errors & surviving).sum())
+                logical_errors += errors_found
+
+                update_progress(results.total_shots, errors_found)
+
+                bins = np.floor(gaps)
+                values, counts = np.unique(bins, return_counts=True)
+                surviving_gaps.update(dict(zip(values.tolist(), counts.tolist())))
+                values, counts = np.unique(bins[errors], return_counts=True)
+                logical_errors_gaps.update(dict(zip(values.tolist(), counts.tolist())))
+
+                batch += 1
+
+            for gap in sorted(surviving_gaps):
+                results_gap.loc[len(results_gap)] = {
+                    "scenario": scenario,
+                    "k": k,
+                    "complementary_gap": gap,
+                    "hard_surviving_shots": surviving_gaps[gap],
+                    "hard_logical_errors": logical_errors_gaps[gap],
+                }
+
+            bars.update(
+                task,
+                total=shots_seen[k],
+                description=f"  k={k} ({time.monotonic() - start:.1f}s)",
+                refresh=True,
+            )
+            bars.advance(scenario_task)
+
+            # Compute the derived statistics
+            if surviving_shots > 0:
+                logical_error_rate = logical_errors / surviving_shots
+                logical_error_rate_wald_ci = 1.96 * np.sqrt(
+                    logical_error_rate * (1 - logical_error_rate) / surviving_shots
+                )
+            else:
+                logical_error_rate = np.nan
+                logical_error_rate_wald_ci = np.nan
+
+            # Append the series for k to the overall DataFrame
+            results_cer.loc[k] = {
+                "scenario": scenario,
+                "circuit_hash": hashlib.sha256(str(circuit).encode()).hexdigest(),
+                "total_shots": total_shots,
+                "hard_gap_discarded_shots": discarded_shots,
+                "hard_gap_surviving_shots": surviving_shots,
+                "hard_gap_logical_errors": logical_errors,
+                "gap_threshold": np.nan
+                if postselector is None
+                else postselector.gap_threshold,
+                "logical_error_rate": logical_error_rate,
+                "logical_error_rate_wald_ci": logical_error_rate_wald_ci,
+            }
+
+        bars.update(
+            scenario_task,
+            description=f"{scenario} ({time.monotonic() - scenario_start:.1f}s)",
+            refresh=True,
         )
 
-        # Compute the derived statistics
-
-        if surviving_shots > 0:
-            logical_error_rate = logical_errors / surviving_shots
-            logical_error_rate_wald_ci = 1.96 * np.sqrt(
-                logical_error_rate * (1 - logical_error_rate) / surviving_shots
-            )
-        else:
-            logical_error_rate = np.nan
-            logical_error_rate_wald_ci = np.nan
-
-        # Append the series for k to the overall DataFrame
-        results_cer.loc[k] = {
-            "scenario": scenario,
-            "circuit_hash": hashlib.sha256(str(circuit).encode()).hexdigest(),
-            "total_shots": total_shots,
-            "discarded_shots": discarded_shots,
-            "surviving_shots": surviving_shots,
-            "logical_errors": logical_errors,
-            "logical_error_rate": logical_error_rate,
-            "logical_error_rate_wald_ci": logical_error_rate_wald_ci,
-        }
-    print()
-
-    return results_cer, pandas.DataFrame(gap_records)
+    return results_cer, results_gap
 
 
 def compute_cer_curves(
     scenarios: dict[str, stim.Circuit],
-    evaluator_factory: EvaluatorFactory,
-    postselector_factory: PostselectorFactory,
     strata: Iterable[int],
+    evaluator_factory: EvaluatorFactory,
+    postselector_factory: Optional[PostselectorFactory] = None,
     shots_per_stratum: float = 1e6,
     shots_per_batch: float = 1e6,
     max_errors: float = np.inf,
     replace_proxies: bool = False,
     workers: int = (os.process_cpu_count() or 2) - 1,
     file_tags: Optional[str] = None,
-) -> pandas.DataFrame:
+) -> tuple[pandas.DataFrame, pandas.DataFrame]:
     """Computes the PER/LER curves using reweighted Stratified Monte Carlo Sampling."""
     results_cer: pandas.DataFrame = pandas.DataFrame(
         {
             "scenario": pandas.Series(dtype=str),
             "circuit_hash": pandas.Series(dtype=str),
             "total_shots": pandas.Series(dtype=float),
-            "discarded_shots": pandas.Series(dtype=float),
-            "surviving_shots": pandas.Series(dtype=float),
-            "logical_errors": pandas.Series(dtype=float),
+            "hard_gap_discarded_shots": pandas.Series(dtype=float),
+            "hard_gap_surviving_shots": pandas.Series(dtype=float),
+            "hard_gap_logical_errors": pandas.Series(dtype=float),
+            "gap_threshold": pandas.Series(dtype=float),
             "logical_error_rate": pandas.Series(dtype=float),
             "logical_error_rate_wald_ci": pandas.Series(dtype=float),
         },
         index=pandas.Index([], dtype=int, name="k"),
     )
 
-    results_gap: pandas.DataFrame = pandas.DataFrame(
+    results_gap = pandas.DataFrame(
         {
             "scenario": pandas.Series(dtype=str),
             "k": pandas.Series(dtype=int),
             "complementary_gap": pandas.Series(dtype=float),
-            "count": pandas.Series(dtype=float),
+            "hard_surviving_shots": pandas.Series(dtype=float),
+            "hard_logical_errors": pandas.Series(dtype=float),
         }
     )
 
@@ -218,42 +312,35 @@ def compute_cer_curves(
             circuit, program, dem=dem
         )
         # Prepare the postselector that will determine which shots survive
-        postselector: AbstractPostselector = postselector_factory(circuit, dem=dem)
+        postselector: Optional[AbstractPostselector] = None
+        if postselector_factory is not None:
+            postselector = postselector_factory(circuit, dem=dem)
 
-        start = time.monotonic()
-        print(f"Computing Conditional Error Rates for {scenario} ...")
         scenario_cer, scenario_gap = _compute_cer_curve(
             scenario,
             circuit,
             program,
             evaluator=evaluator,
-            postselector=cast(ComplementaryGapPostselector, postselector),
+            postselector=cast(Optional[ComplementaryGapPostselector], postselector),
             strata=strata,
             shots_per_stratum=shots_per_stratum,
             shots_per_batch=shots_per_batch,
             max_errors=max_errors,
             workers=workers,
         )
-        final = time.monotonic()
-        print(f"> {round(final - start, 2)}s")
 
         results_cer = pandas.concat([results_cer, scenario_cer])
         results_gap = pandas.concat([results_gap, scenario_gap], ignore_index=True)
 
     if file_tags is not None:
+        timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         directory = Path("results/")
         directory.mkdir(exist_ok=True)
-        filename = f"results-cer-{datetime.now().strftime('%Y%m%d-%H%M%S')}" + (
-            f"-{file_tags}" if file_tags else ""
-        )
-        results_cer.to_csv(directory / f"{filename}.csv")
+        tag = ("-" + file_tags) if file_tags != "" else ""
+        results_cer.to_csv(directory / f"results-cer-{timestamp}{tag}.csv")
+        results_gap.to_csv(directory / f"results-gap-{timestamp}{tag}.csv", index=False)
 
-        filename = f"results-gap-{datetime.now().strftime('%Y%m%d-%H%M%S')}" + (
-            f"-{file_tags}" if file_tags else ""
-        )
-        results_gap.to_csv(directory / f"{filename}.csv", index=False)
-
-    return results_cer
+    return results_cer, results_gap
 
 
 # Based on Clifft's documentation about Importance Sampling
@@ -302,10 +389,10 @@ def compute_ler_curves(
         )
 
         total_shots = cer_curve["total_shots"]
-        surviving_rate_k = cer_curve["surviving_shots"] / total_shots.where(
+        surviving_rate_k = cer_curve["hard_gap_surviving_shots"] / total_shots.where(
             total_shots != 0.0
         )
-        logical_error_rate_k = cer_curve["logical_errors"] / total_shots.where(
+        logical_error_rate_k = cer_curve["hard_gap_logical_errors"] / total_shots.where(
             total_shots != 0.0
         )
 

@@ -134,9 +134,10 @@ def load_conditional_error_rates(*filenames: Path) -> pandas.DataFrame:
                 "scenario": pandas.Series(dtype=str),
                 "circuit_hash": pandas.Series(dtype=str),
                 "total_shots": pandas.Series(dtype=float),
-                "discarded_shots": pandas.Series(dtype=float),
-                "surviving_shots": pandas.Series(dtype=float),
-                "logical_errors": pandas.Series(dtype=float),
+                "hard_gap_discarded_shots": pandas.Series(dtype=float),
+                "hard_gap_surviving_shots": pandas.Series(dtype=float),
+                "hard_gap_logical_errors": pandas.Series(dtype=float),
+                "gap_threshold": pandas.Series(dtype=float),
                 "logical_error_rate": pandas.Series(dtype=float),
                 "logical_error_rate_wald_ci": pandas.Series(dtype=float),
             },
@@ -222,7 +223,7 @@ def plot_conditional_error_rates(
                 bbox=dict(facecolor="lightgray", edgecolor="none", pad=2),
             )
 
-        counts = cer_data["logical_errors"]
+        counts = cer_data["hard_gap_logical_errors"]
         cnt_ax = cer_ax.twinx()
         cnt_ax.bar(
             cer_data.index,
@@ -241,14 +242,15 @@ def plot_conditional_error_rates(
     plt.show(fig)
 
 
-def load_gap_distributions(*filenames: Path) -> pandas.DataFrame:
+def load_complementary_gaps(*filenames: Path) -> pandas.DataFrame:
     return _load_dataframe(
         pandas.DataFrame(
             {
                 "scenario": pandas.Series(dtype=str),
                 "k": pandas.Series(dtype=int),
                 "complementary_gap": pandas.Series(dtype=float),
-                "count": pandas.Series(dtype=float),
+                "hard_surviving_shots": pandas.Series(dtype=float),
+                "hard_logical_errors": pandas.Series(dtype=float),
             }
         ),
         *filenames,
@@ -263,7 +265,7 @@ def _compute_slope_estimate(
 ) -> dict[str, tuple[float, float]]:
     """Slope of log(LER) vs log(PER) over points with PER <= max_per and enough logical errors found."""
     slopes: dict[str, tuple[float, float]] = {}
-    errors = results_cer.groupby("scenario")["logical_errors"].sum()
+    errors = results_cer.groupby("scenario")["hard_gap_logical_errors"].sum()
 
     for scenario, ler in results_ler.groupby("scenario", sort=False):
         points = ler["physical_error_rate"] <= max_per
@@ -363,7 +365,7 @@ def plot_complementary_gap_distributions(
         histogram = selected.pivot_table(
             index="k",
             columns="complementary_gap",
-            values="count",
+            values="hard_logical_errors",
             aggfunc="sum",
             fill_value=0,
         )
@@ -405,7 +407,11 @@ def plot_complementary_gap_histogram(
     fig, axes = plt.subplots(1, len(groups), figsize=figsize, squeeze=False)
 
     for ax, (scenario, selected) in zip(axes[0, :], groups):
-        histogram = selected.groupby("complementary_gap")["count"].sum().sort_index()
+        histogram = (
+            selected.groupby("complementary_gap")["hard_logical_errors"]
+            .sum()
+            .sort_index()
+        )
 
         ax.bar(
             histogram.index,
