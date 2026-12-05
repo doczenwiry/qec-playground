@@ -20,6 +20,7 @@ import matplotlib.transforms as tsf
 import numpy as np
 import pandas
 from matplotlib.patches import Rectangle
+from matplotlib.ticker import MultipleLocator
 
 
 def _load_dataframe(
@@ -179,6 +180,9 @@ def plot_conditional_error_rates(
         cer_ax.set_xticks(list(ks))
         cer_ax.set_xlim(ks.start - 0.5, ks.stop - 0.5)
         cer_ax.set_xlabel("Number of faults [k]")
+
+        cer_ax.yaxis.set_major_locator(MultipleLocator(0.05))
+        cer_ax.set_ylim(-0.005, None)
         cer_ax.set_ylabel("Logical error rate")
         cer_ax.tick_params(axis="y")
 
@@ -227,7 +231,7 @@ def plot_conditional_error_rates(
         )
         cnt_ax.axhline(1e2, color="red", linestyle="--", alpha=0.4)
         cnt_ax.set_yscale("log")
-        cnt_ax.set_ylabel("Logical errors")
+        cnt_ax.set_ylabel("Logical errors count")
         cnt_ax.set_ylim(bottom=0.8, top=max(1.2 * counts.max(), 1e3))
 
     fig.suptitle("Conditional Error Rates")

@@ -116,8 +116,11 @@ class StimConversion:
                         pair = [detectors[d] for d in component]
                         if (
                             len(pair) == 2
-                            and pair[0].msc == pair[1].msc is not None
-                            and all(d.is_complementary_gap for d in pair)
+                            and not any(d.is_postselected for d in pair)
+                            and (
+                                pair[0].msc == pair[1].msc
+                                or any(d.msc is None for d in pair)
+                            )
                         ):
                             cluster[root(component[0])] = root(component[1])
                         component = []

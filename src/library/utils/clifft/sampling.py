@@ -19,7 +19,7 @@ from typing import cast, Mapping, Optional, Sequence, Callable
 import clifft
 import matplotlib.pyplot as plt
 import numpy as np
-import pandas as pd
+import pandas
 import seaborn as sns
 import stim
 from matplotlib.container import BarContainer
@@ -39,127 +39,118 @@ __all__ = [
 ]
 
 
-SEED = 42
-
-
 def sample_outcomes(
-    scenarios: dict[str, stim.Circuit],
+    scenario: str,
+    circuit: stim.Circuit,
     postselector_factory: Callable[[stim.Circuit], AbstractPostselector],
     decoder_factory: Callable[[stim.Circuit, Pauli], AbstractDecoder],
     physical_error_rate: float = 0.0,
     shots=1e6,
     chunk: float = 1e6,
     replace_proxies: bool = False,
-    seed: int = SEED,
-    exclude: Optional[list[str]] = None,
-) -> pd.DataFrame:
-    if exclude is None:
-        exclude = []
-
+    seed: int = 42,
+) -> pandas.DataFrame:
     records: list[dict] = []
-    for scenario, circuit in scenarios.items():
-        if scenario in exclude:
-            continue
 
-        decoders: dict[Pauli, AbstractDecoder] = {}
-        for observable in (Pauli.X, Pauli.Z):
-            decoders[observable] = decoder_factory(circuit, observable)
-        postselector = postselector_factory(circuit)
+    decoders: dict[Pauli, AbstractDecoder] = {}
+    for observable in (Pauli.X, Pauli.Z):
+        decoders[observable] = decoder_factory(circuit, observable)
+    postselector = postselector_factory(circuit)
 
-        program = StimConversion.to_clifft(
-            circuit, per=physical_error_rate, replace_proxies=replace_proxies
+    program = StimConversion.to_clifft(
+        circuit, per=physical_error_rate, replace_proxies=replace_proxies
+    )
+
+    expectation_probes = program.num_exp_vals == 3
+    if not expectation_probes:
+        logging.warning(
+            f"Not enough exp_vals present in {scenario}. Missing EXP_VALs ?"
         )
 
-        expectation_probes = program.num_exp_vals == 3
-        if not expectation_probes:
-            logging.warning(
-                f"Not enough exp_vals present in {scenario}. Missing EXP_VALs ?"
+    counters: Counter[tuple[float, float, float, int, int]] = Counter()
+
+    surviving_shots = 0
+    observed_1s = 0
+    for index, start in enumerate(range(0, int(shots), int(chunk))):
+        results = clifft.sample_survivors(
+            program,
+            keep_records=True,
+            bit_packed=True,
+            shots=int(min(chunk, shots - start)),
+            seed=seed + index,
+        )
+
+        assert results.passed_shots is not None
+        assert results.observable_ones is not None
+
+        n = int(results.passed_shots)
+        flips: dict[Pauli, np.ndarray] = {
+            basis: np.zeros(n, dtype=np.uint8) for basis in (Pauli.X, Pauli.Z)
+        }
+
+        detection_events = np.unpackbits(
+            results.detectors,
+            axis=1,
+            count=program.num_detectors,
+            bitorder="little",
+        )
+        for observable, decoder in decoders.items():
+            flips[observable] = decoder.decode(detection_events)
+        accepted = postselector.postselect(detection_events)
+
+        if expectation_probes:
+            expectation_values = np.round(results.exp_vals[:, :3], 6) + 0.0
+        else:
+            expectation_values = np.full((len(flips[Pauli.X]), 3), np.nan)
+
+        keys = np.column_stack([expectation_values, flips[Pauli.Z], flips[Pauli.X]])[
+            accepted
+        ]
+        unique_values, counts = np.unique(keys, axis=0, return_counts=True)
+
+        for (x, y, z, xp, zp), cnt in zip(unique_values, counts):
+            quintuplet: tuple[float, float, float, int, int] = (
+                np.nan if np.isnan(x) else float(x),
+                np.nan if np.isnan(y) else float(y),
+                np.nan if np.isnan(z) else float(z),
+                int(xp),
+                int(zp),
             )
+            counters[quintuplet] += int(cnt)
 
-        counters: Counter[tuple[float, float, float, int, int]] = Counter()
+        observables = np.unpackbits(results.observables, axis=1, bitorder="little")[
+            :, 0
+        ]
+        surviving_shots += int(accepted.sum())
+        observed_1s += int(observables[accepted].sum())
 
-        surviving_shots = 0
-        observed_1s = 0
-        for index, start in enumerate(range(0, int(shots), int(chunk))):
-            results = clifft.sample_survivors(
-                program,
-                keep_records=True,
-                bit_packed=True,
-                shots=int(min(chunk, shots - start)),
-                seed=seed + index,
-            )
+        del results, unique_values
 
-            assert results.passed_shots is not None
-            assert results.observable_ones is not None
+    if not counters:
+        counters[(np.nan, np.nan, np.nan, 0, 0)] = 0
 
-            n = int(results.passed_shots)
-            flips: dict[Pauli, np.ndarray] = {
-                basis: np.zeros(n, dtype=np.uint8) for basis in (Pauli.X, Pauli.Z)
+    for (x, y, z, x_correction, z_correction), count in counters.items():
+        observed_0s = surviving_shots - observed_1s
+        records.append(
+            {
+                "scenario": scenario,
+                "expectation_x": x,
+                "expectation_y": y,
+                "expectation_z": z,
+                "x-correction": x_correction,
+                "z-correction": z_correction,
+                "count": int(count),
+                "m=0": observed_0s,
+                "m=1": observed_1s,
+                "surviving_shots": surviving_shots,
             }
+        )
 
-            detection_events = np.unpackbits(
-                results.detectors,
-                axis=1,
-                count=program.num_detectors,
-                bitorder="little",
-            )
-            for observable, decoder in decoders.items():
-                flips[observable] = decoder.decode(detection_events)
-            accepted = postselector.postselect(detection_events)
-
-            if expectation_probes:
-                expectation_values = np.round(results.exp_vals[:, :3], 6) + 0.0
-            else:
-                expectation_values = np.full((len(flips[Pauli.X]), 3), np.nan)
-
-            keys = np.column_stack(
-                [expectation_values, flips[Pauli.Z], flips[Pauli.X]]
-            )[accepted]
-            unique_values, counts = np.unique(keys, axis=0, return_counts=True)
-
-            for (x, y, z, xp, zp), cnt in zip(unique_values, counts):
-                quintuplet: tuple[float, float, float, int, int] = (
-                    np.nan if np.isnan(x) else float(x),
-                    np.nan if np.isnan(y) else float(y),
-                    np.nan if np.isnan(z) else float(z),
-                    int(xp),
-                    int(zp),
-                )
-                counters[quintuplet] += int(cnt)
-
-            observables = np.unpackbits(results.observables, axis=1, bitorder="little")[
-                :, 0
-            ]
-            surviving_shots += int(accepted.sum())
-            observed_1s += int(observables[accepted].sum())
-
-            del results, unique_values
-
-        if not counters:
-            counters[(np.nan, np.nan, np.nan, 0, 0)] = 0
-
-        for (x, y, z, x_correction, z_correction), count in counters.items():
-            observed_0s = surviving_shots - observed_1s
-            records.append(
-                {
-                    "scenario": scenario,
-                    "expectation_x": x,
-                    "expectation_y": y,
-                    "expectation_z": z,
-                    "x-correction": x_correction,
-                    "z-correction": z_correction,
-                    "count": int(count),
-                    "m=0": observed_0s,
-                    "m=1": observed_1s,
-                    "surviving_shots": surviving_shots,
-                }
-            )
-
-    return pd.DataFrame(records)
+    return pandas.DataFrame(records)
 
 
 def plot_observable_outcomes(
-    outcomes: pd.DataFrame,
+    outcomes: pandas.DataFrame,
     title: str = "Sampled outcomes",
     label: str = "Scenario",
     figsize: tuple[float, float] = (14, 5),
@@ -211,7 +202,7 @@ def format_fraction(fraction: float) -> str:
 
 # Thanks, Claude.AI (November 2026)
 def plot_expectation_values(
-    outcomes: pd.DataFrame,
+    outcomes: pandas.DataFrame,
     expected: Mapping[str, float],
     title: str = "Sampled expectations",
     label: str = "Scenario",
@@ -276,7 +267,7 @@ def plot_expectation_values(
 
 # Thanks, Claude.AI (November 2026)
 def plot_decoder_predictions(
-    outcomes: pd.DataFrame,
+    outcomes: pandas.DataFrame,
     title: str = "Decoder predictions",
     figsize: tuple[float, float] = (14, 5),
     fontsize: int = 12,
@@ -318,7 +309,7 @@ def plot_decoder_predictions(
 
 
 def plot_decoder_accuracy(
-    outcomes: pd.DataFrame,
+    outcomes: pandas.DataFrame,
     expected: Mapping[str, float],
     possibilities: Optional[Sequence[tuple[float, float, float]]] = None,
     title: str = "Expectations against decoder predictions",
@@ -357,7 +348,7 @@ def plot_decoder_accuracy(
             others.sort(key=lambda t: -table.loc[t].sum())
             order = requested + others
             table = table.reindex(
-                index=pd.MultiIndex.from_tuples(order, names=table.index.names),
+                index=pandas.MultiIndex.from_tuples(order, names=table.index.names),
                 fill_value=0,
             )
         else:
