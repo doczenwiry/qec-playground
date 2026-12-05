@@ -11,11 +11,13 @@
 #   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #   See the License for the specific language governing permissions and
 #   limitations under the License.
+
 import hashlib
 import os
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
-from typing import Optional, Iterable
+from typing import Optional, Iterable, cast
 
 import clifft
 import numpy as np
@@ -25,6 +27,7 @@ import time
 import stim
 from scipy.stats import binom
 
+from library.core.postselectors.complementary_gap import ComplementaryGapPostselector
 from library.core.processing import StimConversion
 from library.utils.clifft.evaluators.abstract_evaluator import (
     AbstractResultsEvaluator,
@@ -46,13 +49,13 @@ def _compute_cer_curve(
     circuit: stim.Circuit,
     program: clifft.Program,
     evaluator: AbstractResultsEvaluator,
-    postselector: AbstractPostselector,
+    postselector: ComplementaryGapPostselector,
     strata: Iterable[int],
     shots_per_stratum: float,
     shots_per_batch: float = 1e6,
     max_errors: float = np.inf,
     workers: int = (os.cpu_count() or 2) - 1,
-) -> pandas.DataFrame:
+) -> tuple[pandas.DataFrame, pandas.DataFrame]:
     """Compute the Conditional Error Rates."""
     results_cer = pandas.DataFrame(
         {
@@ -84,15 +87,17 @@ def _compute_cer_curve(
     ):
         raise ValueError("Noise sites have non-uniform probabilities.")
 
+    gap_records: list[dict] = []
     for k in strata:
         total_shots = 0.0
         discarded_shots = 0.0
         surviving_shots = 0.0
         logical_errors = 0.0
-        batch = 0
+        complementary_gaps: Counter[float] = Counter()
 
         print(f"{'>' if k == 0 else ','}k={k}:", end="")
         start = time.monotonic()
+        batch = 0
         while total_shots < shots_per_stratum and logical_errors < max_errors:
             seed = SEED + 250204928 * k + batch
             results = clifft.sample_k_survivors(
@@ -110,7 +115,8 @@ def _compute_cer_curve(
             # Perform the evaluation of which shot contains a logical error
             errors = evaluator.evaluate(results)
             # Perform the filtering of which shot survives postselection
-            surviving = postselector.postselect(results.detectors)
+            gaps = postselector.compute_complementary_gaps(results.detectors)
+            surviving = gaps >= postselector.gap_threshold
 
             # Update the statistics
             total_shots += results.total_shots
@@ -118,12 +124,22 @@ def _compute_cer_curve(
             discarded_shots += results.total_shots - int(surviving.sum())
             logical_errors += int((errors & surviving).sum())
 
+            undetected = errors & surviving
+            bins, counts = np.unique(np.floor(gaps[undetected]), return_counts=True)
+            complementary_gaps.update(dict(zip(bins.tolist(), counts.tolist())))
+
             batch += 1
 
         final = time.monotonic()
         print(f"{round(final - start, 1)}s", end="")
 
+        gap_records.extend(
+            {"scenario": scenario, "k": k, "complementary_gap": g, "count": c}
+            for g, c in sorted(complementary_gaps.items())
+        )
+
         # Compute the derived statistics
+
         if surviving_shots > 0:
             logical_error_rate = logical_errors / surviving_shots
             logical_error_rate_wald_ci = 1.96 * np.sqrt(
@@ -146,7 +162,7 @@ def _compute_cer_curve(
         }
     print()
 
-    return results_cer
+    return results_cer, pandas.DataFrame(gap_records)
 
 
 def compute_cer_curves(
@@ -176,6 +192,15 @@ def compute_cer_curves(
         index=pandas.Index([], dtype=int, name="k"),
     )
 
+    results_gap: pandas.DataFrame = pandas.DataFrame(
+        {
+            "scenario": pandas.Series(dtype=str),
+            "k": pandas.Series(dtype=int),
+            "complementary_gap": pandas.Series(dtype=float),
+            "count": pandas.Series(dtype=float),
+        }
+    )
+
     for index, (scenario, circuit) in enumerate(scenarios.items()):
         # Compile the Clifft program to compute the Conditional Error Rates (w/ postselected detectors).
         program = StimConversion.to_clifft(
@@ -197,12 +222,12 @@ def compute_cer_curves(
 
         start = time.monotonic()
         print(f"Computing Conditional Error Rates for {scenario} ...")
-        scenario_cer = _compute_cer_curve(
+        scenario_cer, scenario_gap = _compute_cer_curve(
             scenario,
             circuit,
             program,
             evaluator=evaluator,
-            postselector=postselector,
+            postselector=cast(ComplementaryGapPostselector, postselector),
             strata=strata,
             shots_per_stratum=shots_per_stratum,
             shots_per_batch=shots_per_batch,
@@ -213,6 +238,7 @@ def compute_cer_curves(
         print(f"> {round(final - start, 2)}s")
 
         results_cer = pandas.concat([results_cer, scenario_cer])
+        results_gap = pandas.concat([results_gap, scenario_gap], ignore_index=True)
 
     if file_tags is not None:
         directory = Path("results/")
@@ -221,6 +247,11 @@ def compute_cer_curves(
             f"-{file_tags}" if file_tags else ""
         )
         results_cer.to_csv(directory / f"{filename}.csv")
+
+        filename = f"results-gap-{datetime.now().strftime('%Y%m%d-%H%M%S')}" + (
+            f"-{file_tags}" if file_tags else ""
+        )
+        results_gap.to_csv(directory / f"{filename}.csv", index=False)
 
     return results_cer
 

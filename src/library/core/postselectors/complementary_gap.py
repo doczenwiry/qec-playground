@@ -101,9 +101,8 @@ class ComplementaryGapPostselector(AbstractPostselector):
 
         return ComplementaryGapPostselector(graphs=graphs, gap_threshold=gap_threshold)
 
-    @override
-    def postselect(self, detectors: np.ndarray) -> np.ndarray:
-        surviving = np.ones(len(detectors), dtype=bool)
+    def compute_complementary_gaps(self, detectors: np.ndarray) -> np.ndarray:
+        gaps = np.full(len(detectors), np.inf, dtype=float)
         for graph, window in self.graphs.values():
             syndromes = detectors[:, window]
             toggle = np.zeros((len(syndromes), 1), dtype=syndromes.dtype)
@@ -113,8 +112,9 @@ class ComplementaryGapPostselector(AbstractPostselector):
             _, weights_1 = graph.decode_batch(
                 np.hstack([syndromes, 1 - toggle]), return_weights=True
             )
-            surviving &= (
-                np.abs(weights_1 - weights_0) * _DECIBELS_PER_NEPER
-                >= self.gap_threshold
-            )
-        return surviving
+            gaps = np.minimum(gaps, np.abs(weights_1 - weights_0) * _DECIBELS_PER_NEPER)
+        return gaps
+
+    @override
+    def postselect(self, detectors: np.ndarray) -> np.ndarray:
+        return self.compute_complementary_gaps(detectors) >= self.gap_threshold

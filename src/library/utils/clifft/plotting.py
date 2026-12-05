@@ -20,7 +20,6 @@ import matplotlib.transforms as tsf
 import numpy as np
 import pandas
 from matplotlib.patches import Rectangle
-from matplotlib.ticker import MultipleLocator
 
 
 def _load_dataframe(
@@ -181,8 +180,11 @@ def plot_conditional_error_rates(
         cer_ax.set_xlim(ks.start - 0.5, ks.stop - 0.5)
         cer_ax.set_xlabel("Number of faults [k]")
 
-        cer_ax.yaxis.set_major_locator(MultipleLocator(0.05))
-        cer_ax.set_ylim(-0.005, None)
+        top = cer_ax.get_ylim()[1]
+        ticks = cer_ax.yaxis.get_major_locator().tick_values(0.0, top)
+        cer_ax.set_yticks(ticks[(ticks >= 0.0) & (ticks <= top)])
+        cer_ax.set_ylim(-0.05, top)
+
         cer_ax.set_ylabel("Logical error rate")
         cer_ax.tick_params(axis="y")
 
@@ -237,6 +239,20 @@ def plot_conditional_error_rates(
     fig.suptitle("Conditional Error Rates")
     fig.tight_layout()
     plt.show(fig)
+
+
+def load_gap_distributions(*filenames: Path) -> pandas.DataFrame:
+    return _load_dataframe(
+        pandas.DataFrame(
+            {
+                "scenario": pandas.Series(dtype=str),
+                "k": pandas.Series(dtype=int),
+                "complementary_gap": pandas.Series(dtype=float),
+                "count": pandas.Series(dtype=float),
+            }
+        ),
+        *filenames,
+    ).sort_values(["scenario", "k", "complementary_gap"], ignore_index=True)
 
 
 def _compute_slope_estimate(
@@ -325,3 +341,86 @@ def plot_overhead_curves(
     fig.set_dpi(120)
     fig.tight_layout()
     plt.show(fig)
+
+
+# Thanks, Claude.AI (December 2026)
+def plot_complementary_gap_distributions(
+    results_gap: pandas.DataFrame,
+    title: str = "Complementary gap of undetected logical errors",
+    figsize: tuple[float, float] = (14, 5),
+    fontsize: int = 12,
+    cmap: str = "viridis",
+):
+    finite = results_gap[np.isfinite(results_gap["complementary_gap"])]
+    groups = list(finite.groupby("scenario", sort=False))
+    fig, axes = plt.subplots(1, len(groups), figsize=figsize, squeeze=False)
+
+    gaps = finite["complementary_gap"]
+    norm = plt.Normalize(vmin=gaps.min(), vmax=gaps.max() + 1)
+    colormap = plt.get_cmap(cmap)
+
+    for ax, (scenario, selected) in zip(axes[0, :], groups):
+        histogram = selected.pivot_table(
+            index="k",
+            columns="complementary_gap",
+            values="count",
+            aggfunc="sum",
+            fill_value=0,
+        )
+        positions = np.arange(len(histogram.index))
+        bottom = np.zeros(len(histogram.index))
+        for gap in histogram.columns:
+            ax.bar(
+                positions,
+                histogram[gap],
+                bottom=bottom,
+                color=colormap(norm(gap)),
+                edgecolor="black",
+                linewidth=0.3,
+            )
+            bottom += histogram[gap].to_numpy()
+
+        ax.set_xticks(positions, [str(k) for k in histogram.index])
+        ax.set_xlabel("Number of faults k", fontsize=fontsize)
+        ax.set_title(scenario, fontsize=fontsize)
+
+    axes[0, 0].set_ylabel("Undetected logical errors", fontsize=fontsize)
+    colorbar = fig.colorbar(
+        plt.cm.ScalarMappable(norm=norm, cmap=colormap), ax=axes[0, :].tolist()
+    )
+    colorbar.set_label("Complementary gap (dB)", fontsize=fontsize)
+    fig.suptitle(title)
+    plt.show()
+
+
+# Thanks, Claude.AI (December 2026)
+def plot_complementary_gap_histogram(
+    results_gap: pandas.DataFrame,
+    title: str = "Complementary gap of undetected logical errors (all k)",
+    figsize: tuple[float, float] = (14, 5),
+    fontsize: int = 12,
+):
+    finite = results_gap[np.isfinite(results_gap["complementary_gap"])]
+    groups = list(finite.groupby("scenario", sort=False))
+    fig, axes = plt.subplots(1, len(groups), figsize=figsize, squeeze=False)
+
+    for ax, (scenario, selected) in zip(axes[0, :], groups):
+        histogram = selected.groupby("complementary_gap")["count"].sum().sort_index()
+
+        ax.bar(
+            histogram.index,
+            histogram.to_numpy(),
+            width=0.8,
+            align="center",
+            color="indianred",
+            edgecolor="black",
+        )
+
+        ax.set_xticks(histogram.index, [f"{g:.0f}" for g in histogram.index])
+        ax.set_xlabel("Complementary gap (dB)", fontsize=fontsize)
+        ax.set_title(scenario, fontsize=fontsize)
+
+    axes[0, 0].set_ylabel("Undetected logical errors", fontsize=fontsize)
+    fig.suptitle(title)
+    fig.tight_layout()
+    plt.show()
