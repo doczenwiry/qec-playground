@@ -39,7 +39,7 @@ def load_complementary_gaps(*filenames: Path) -> pandas.DataFrame:
 # Thanks, Claude.AI (December 2026)
 def plot_complementary_gap_distributions(
     results_gap: pandas.DataFrame,
-    title: str = "Complementary Gap distribution",
+    title: str = "Complementary gap distribution",
     figsize: tuple[float, float] = (14, 5),
     fontsize: int = 12,
     cmap: str = "viridis",
@@ -63,25 +63,35 @@ def plot_complementary_gap_distributions(
         positions = np.arange(len(histogram.index))
         bottom = np.zeros(len(histogram.index))
         for gap in histogram.columns:
+            heights = histogram[gap].to_numpy()
+            mask = heights > 0
             ax.bar(
-                positions,
-                histogram[gap],
-                bottom=bottom,
+                positions[mask],
+                heights[mask],
+                bottom=bottom[mask],
                 color=colormap(norm(gap)),
-                edgecolor="black",
-                linewidth=0.3,
+                linewidth=0,
             )
-            bottom += histogram[gap].to_numpy()
+            bottom += heights
 
+        nonzero = bottom > 0
+        ax.bar(
+            positions[nonzero],
+            bottom[nonzero],
+            fill=False,
+            edgecolor="black",
+            linewidth=0.8,
+        )
+        ax.set_xlim(positions[0] - 0.6, positions[-1] + 0.6)
         ax.set_xticks(positions, [str(k) for k in histogram.index])
-        ax.set_xlabel("Number of faults k", fontsize=fontsize)
+        ax.set_xlabel("Number of faults [k]", fontsize=fontsize)
         ax.set_title(scenario, fontsize=fontsize)
 
-    axes[0, 0].set_ylabel("Undetected logical errors", fontsize=fontsize)
+    axes[0, 0].set_ylabel("Hard logical errors count", fontsize=fontsize)
     colorbar = fig.colorbar(
         plt.cm.ScalarMappable(norm=norm, cmap=colormap), ax=axes[0, :].tolist()
     )
-    colorbar.set_label("Complementary gap (dB)", fontsize=fontsize)
+    colorbar.set_label("Complementary gap [dB]", fontsize=fontsize)
     fig.suptitle(title)
     plt.show()
 
@@ -89,13 +99,18 @@ def plot_complementary_gap_distributions(
 # Thanks, Claude.AI (December 2026)
 def plot_complementary_gap_histogram(
     results_gap: pandas.DataFrame,
-    title: str = "Complementary gap of undetected logical errors (all k)",
+    title: str = "Complementary gap distribution",
     figsize: tuple[float, float] = (14, 5),
     fontsize: int = 12,
+    cmap: str = "viridis",
 ):
     finite = results_gap[np.isfinite(results_gap["complementary_gap"])]
     groups = list(finite.groupby("scenario", sort=False))
     fig, axes = plt.subplots(1, len(groups), figsize=figsize, squeeze=False)
+
+    gaps = finite["complementary_gap"]
+    norm = plt.Normalize(vmin=gaps.min(), vmax=gaps.max() + 1)
+    colormap = plt.get_cmap(cmap)
 
     for ax, (scenario, selected) in zip(axes[0, :], groups):
         histogram = (
@@ -109,12 +124,14 @@ def plot_complementary_gap_histogram(
             histogram.to_numpy(),
             width=0.8,
             align="center",
-            color="indianred",
+            color=colormap(norm(histogram.index.to_numpy())),
             edgecolor="black",
         )
 
-        ax.set_xticks(histogram.index, [f"{g:.0f}" for g in histogram.index])
-        ax.set_xlabel("Complementary gap (dB)", fontsize=fontsize)
+        ax.set_xlim(histogram.index.min() - 0.6, histogram.index.max() + 0.6)
+        ticks = np.arange(0, histogram.index.max() + 1, 5)
+        ax.set_xticks(ticks, [f"{g:.0f}" for g in ticks])
+        ax.set_xlabel("Complementary gap [dB]", fontsize=fontsize)
         ax.set_title(scenario, fontsize=fontsize)
 
     axes[0, 0].set_ylabel("Undetected logical errors", fontsize=fontsize)
