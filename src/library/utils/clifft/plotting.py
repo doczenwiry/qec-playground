@@ -56,7 +56,7 @@ def load_logical_error_rates(*filenames: Path) -> pandas.DataFrame:
             }
         ),
         *filenames,
-    ).sort_values(["scenario"])
+    ).sort_values(["scenario", "physical_error_rate"])
 
 
 def plot_logical_error_rates(
