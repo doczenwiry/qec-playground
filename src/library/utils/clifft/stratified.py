@@ -73,6 +73,7 @@ def _compute_cer_curve(
         {
             "scenario": pandas.Series(dtype=str),
             "circuit_hash": pandas.Series(dtype=str),
+            "noise_sites": pandas.Series(dtype=int),
             "total_shots": pandas.Series(dtype=float),
             "hard_gap_discarded_shots": pandas.Series(dtype=float),
             "hard_gap_surviving_shots": pandas.Series(dtype=float),
@@ -237,6 +238,7 @@ def _compute_cer_curve(
             results_cer.loc[k] = {
                 "scenario": scenario,
                 "circuit_hash": hashlib.sha256(str(circuit).encode()).hexdigest(),
+                "noise_sites": len(program.noise_site_probabilities),
                 "total_shots": total_shots,
                 "hard_gap_discarded_shots": discarded_shots,
                 "hard_gap_surviving_shots": surviving_shots,
@@ -274,6 +276,7 @@ def compute_cer_curves(
         {
             "scenario": pandas.Series(dtype=str),
             "circuit_hash": pandas.Series(dtype=str),
+            "noise_sites": pandas.Series(dtype=int),
             "total_shots": pandas.Series(dtype=float),
             "hard_gap_discarded_shots": pandas.Series(dtype=float),
             "hard_gap_surviving_shots": pandas.Series(dtype=float),
@@ -373,17 +376,11 @@ def compute_ler_curves(
     # Retrieve the relevant CER curve
     cer_curve = results_cer[results_cer["scenario"] == scenario]
 
-    # Compile the Clifft program to compute the Conditional Error Rates (w/ postselected detectors).
-    program = StimConversion.to_clifft(
-        circuit,
-        per=float(0.001),
-        replace_proxies=replace_proxies,
-        deterministic=True,
-    )
-
+    # Retrieve the number of noise sites in the circuit.
+    noise_sites = int(cer_curve["noise_sites"].iloc[0])
     for per in noise_levels:
         pmf = pandas.Series(
-            binom.pmf(cer_curve.index, len(program.noise_site_probabilities), per),
+            binom.pmf(cer_curve.index, noise_sites, per),
             index=cer_curve.index,
             name="P(k)",
         )
