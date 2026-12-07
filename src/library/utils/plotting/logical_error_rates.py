@@ -41,7 +41,6 @@ def load_logical_error_rates(*filenames: Path) -> pandas.DataFrame:
 
 def plot_logical_error_rates(
     results_ler: pandas.DataFrame,
-    results_cer: pandas.DataFrame,
     title: Optional[str] = None,
     label: Optional[str] = None,
     noise_levels: Optional[np.ndarray] = None,
@@ -55,7 +54,9 @@ def plot_logical_error_rates(
     scenarios = results_ler["scenario"].unique()
 
     slopes = (
-        _compute_slope_estimate(results_ler, results_cer) if estimate_distance else {}
+        _compute_slope_estimate(results_ler)
+        if estimate_distance and "logical_errors" in results_ler
+        else {}
     )
 
     for index, scenario in enumerate(scenarios):
@@ -109,19 +110,19 @@ def plot_logical_error_rates(
 
 def _compute_slope_estimate(
     results_ler: pandas.DataFrame,
-    results_cer: pandas.DataFrame,
     min_errors: int = 50,
     max_per: float = 1e-3,
 ) -> dict[str, tuple[float, float]]:
     """Slope of log(LER) vs log(PER) over points with PER <= max_per and enough logical errors found."""
     slopes: dict[str, tuple[float, float]] = {}
-    errors = results_cer.groupby("scenario")["hard_gap_logical_errors"].sum()
 
     for scenario, ler in results_ler.groupby("scenario", sort=False):
-        points = ler["physical_error_rate"] <= max_per
+        points = (ler["physical_error_rate"] <= max_per) & (
+            ler["logical_errors"] >= min_errors
+        )
         count = np.count_nonzero(points)
 
-        if errors.get(scenario, 0) >= min_errors and count >= 2:
+        if count >= 2:
             x = np.log10(ler.loc[points, "physical_error_rate"])
             y = np.log10(ler.loc[points, "logical_error_rate"])
             if count >= 3:

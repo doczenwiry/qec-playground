@@ -29,6 +29,7 @@ def load_conditional_error_rates(*filenames: Path) -> pandas.DataFrame:
             {
                 "scenario": pandas.Series(dtype=str),
                 "circuit_hash": pandas.Series(dtype=str),
+                "noise_sites": pandas.Series(dtype=int),
                 "total_shots": pandas.Series(dtype=float),
                 "hard_gap_discarded_shots": pandas.Series(dtype=float),
                 "hard_gap_surviving_shots": pandas.Series(dtype=float),

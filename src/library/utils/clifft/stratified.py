@@ -366,6 +366,7 @@ def compute_ler_curves(
             "scenario": pandas.Series(dtype=str),
             "circuit_hash": pandas.Series(dtype=str),
             "physical_error_rate": pandas.Series(dtype=float),
+            "logical_error_count": pandas.Series(dtype=int),
             "logical_error_rate": pandas.Series(dtype=float),
             "logical_error_rate_wald_ci": pandas.Series(dtype=float),
             "discarded_shots_rate": pandas.Series(dtype=float),
@@ -403,6 +404,7 @@ def compute_ler_curves(
             "scenario": scenario,
             "circuit_hash": hashlib.sha256(str(circuit).encode()).hexdigest(),
             "physical_error_rate": per,
+            "logical_error_count": cer_curve["hard_gap_logical_errors"].sum(),
             "logical_error_rate": weighted_logical_error_rate / weighted_surviving_rate,
             "logical_error_rate_wald_ci": 1.96
             * np.sqrt(variance)

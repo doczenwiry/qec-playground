@@ -12,21 +12,28 @@
 #   See the License for the specific language governing permissions and
 #   limitations under the License.
 
+import hashlib
 import itertools
+import os
 from collections import defaultdict
 from datetime import datetime
+from pathlib import Path
 from typing import Optional
 import numpy as np
+import pandas
 import sinter
+import stim
 
 from library.core.circuitry import Circuitry
 
-__all__ = ["compute_ler_curve"]
+__all__ = ["compute_ler_curves", "compute_ler_curve"]
+
+from library.core.processing import StimConversion
 
 
 # Based on stim's getting started notebook
 # cfr: https://github.com/quantumlib/Stim/blob/main/doc/getting_started.ipynb
-def compute_ler_curve(
+def compute_ler_curves(
     scenarios: dict[str, Circuitry],
     label: Optional[str] = None,
     postselection: bool = False,
@@ -104,3 +111,90 @@ def compute_ler_curve(
         paths.append(path)
 
     return paths
+
+
+def _build_task(
+    circuit: stim.Circuit, scenario: str, physical_error_rate: float
+) -> sinter.Task:
+    noisy = stim.Circuit()
+    for instruction in StimConversion.to_stim(circuit, per=physical_error_rate):
+        assert isinstance(instruction, stim.CircuitInstruction)
+        if not StimConversion.is_msc_observable(instruction):
+            noisy.append(instruction)
+
+    return sinter.Task(
+        circuit=noisy,
+        detector_error_model=noisy.detector_error_model(
+            decompose_errors=True, ignore_decomposition_failures=True
+        ),
+        postselection_mask=np.packbits(
+            np.array(
+                [d.is_postselected for d in StimConversion.parse_detectors(circuit)],
+                dtype=bool,
+            ),
+            bitorder="little",
+        ),
+        json_metadata={
+            "scenario": scenario,
+            "physical_error_rate": float(physical_error_rate),
+        },
+    )
+
+
+def compute_ler_curve(
+    circuit: stim.Circuit,
+    scenario: str = "Scenario",
+    shots=1e6,
+    noise_levels: Optional[np.ndarray] = None,
+    workers: int = (os.cpu_count() or 2) - 1,
+    max_errors: int = 5000,
+    file_tags: Optional[str] = None,
+) -> pandas.DataFrame:
+    if noise_levels is None:
+        noise_levels = np.logspace(-6, -2, num=9)
+
+    stats = sinter.collect(
+        num_workers=workers,
+        tasks=[_build_task(circuit, scenario, per) for per in noise_levels],
+        decoders=["pymatching"],
+        max_shots=int(shots),
+        max_errors=max_errors,
+        print_progress=True,
+    )
+
+    results = pandas.DataFrame(
+        {
+            "scenario": scenario,
+            "circuit_hash": hashlib.sha256(str(circuit).encode()).hexdigest(),
+            "physical_error_rate": [
+                s.json_metadata["physical_error_rate"] for s in stats
+            ],
+            "total_shots": [s.shots for s in stats],
+            "surviving_shots": [s.shots - s.discards for s in stats],
+            "logical_errors": [s.errors for s in stats],
+        }
+    )
+
+    surviving_shots = results["surviving_shots"].where(results["surviving_shots"] > 0)
+    logical_error_rates = results["logical_errors"] / surviving_shots
+    results["logical_error_rate"] = logical_error_rates
+    results["logical_error_rate_wald_ci"] = 1.96 * np.sqrt(
+        logical_error_rates * (1 - logical_error_rates) / surviving_shots
+    )
+    results["surviving_shots_rate"] = (
+        results["surviving_shots"] / results["total_shots"]
+    )
+    results["discarded_shots_rate"] = 1.0 - results["surviving_shots_rate"]
+
+    results = results.sort_values("physical_error_rate", ignore_index=True)
+
+    if file_tags is not None:
+        timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        directory = Path("results/")
+        directory.mkdir(exist_ok=True)
+        tag = f"-{file_tags}" if file_tags else ""
+        results.to_csv(
+            directory / f"results-ler-{timestamp}{tag}.sinter.csv", index=False
+        )
+
+    return results
