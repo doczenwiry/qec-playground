@@ -29,6 +29,7 @@ def load_logical_error_rates(*filenames: Path) -> pandas.DataFrame:
                 "scenario": pandas.Series(dtype=str),
                 "circuit_hash": pandas.Series(dtype=str),
                 "physical_error_rate": pandas.Series(dtype=float),
+                "logical_error_count": pandas.Series(dtype=float),
                 "logical_error_rate": pandas.Series(dtype=float),
                 "logical_error_rate_wald_ci": pandas.Series(dtype=float),
                 "discarded_shots_rate": pandas.Series(dtype=float),
@@ -55,7 +56,7 @@ def plot_logical_error_rates(
 
     slopes = (
         _compute_slope_estimate(results_ler)
-        if estimate_distance and "logical_errors" in results_ler
+        if estimate_distance and "logical_error_count" in results_ler
         else {}
     )
 
@@ -118,7 +119,7 @@ def _compute_slope_estimate(
 
     for scenario, ler in results_ler.groupby("scenario", sort=False):
         points = (ler["physical_error_rate"] <= max_per) & (
-            ler["logical_errors"] >= min_errors
+            ler["logical_error_count"] >= min_errors
         )
         count = np.count_nonzero(points)
 
