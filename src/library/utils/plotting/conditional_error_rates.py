@@ -81,7 +81,7 @@ def plot_conditional_error_rates(
         top = cer_ax.get_ylim()[1]
         ticks = cer_ax.yaxis.get_major_locator().tick_values(0.0, top)
         cer_ax.set_yticks(ticks[(ticks >= 0.0) & (ticks <= top)])
-        cer_ax.set_ylim(-0.05, top)
+        cer_ax.set_ylim(-0.05 * top, top)
 
         cer_ax.set_ylabel("Logical error rate")
         cer_ax.tick_params(axis="y")

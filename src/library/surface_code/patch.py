@@ -612,14 +612,6 @@ class SurfaceCodePatch:
                         [self.__physical_qubits.retrieve_target_rec(label), extra_x],
                         tag=measurement_tag,
                     )
-            elif moment == decoding_moments - 3:
-                circuitry.append("CX", [extra_x, extra_z], tag=measurement_tag)
-                for label in x_corrections:
-                    circuitry.append(
-                        "CX",
-                        [self.__physical_qubits.retrieve_target_rec(label), extra_x],
-                        tag=measurement_tag,
-                    )
             elif moment == decoding_moments - 2:
                 if expectation_probes:
                     circuitry.append(
