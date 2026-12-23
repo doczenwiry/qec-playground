@@ -302,7 +302,9 @@ class MagicStateCultivation:
                 self.get_polygons(opacity=MagicStateCultivation.EXPANDED_OPACITY)
             )
 
-        # Append the third round of teleportation
+        # Append the third round of teleportation.
+        # Recovering the weight-2 X-stabilizers takes one more CX layer (moment 5), during
+        # which the source patch idles, so that all the measurements land on moment 6.
         for mmt in self.steane.DESTRUCTION_MOMENTS:
             self.steane.append_destruction(circuitry, moment=mmt, prefix="STN:TPT2")
             self.__junction.append_syndrome(
@@ -312,13 +314,15 @@ class MagicStateCultivation:
                 recovered_stabilizers=True,
                 tag=MSC_STABILIZERS,
             )
-            self.source.append_round_6steps(
-                circuitry,
-                moment=mmt,
-                prefix="SRC:TPT2",
-                inactive=self.__inactive_source,
-                tag=MSC_STABILIZERS,
-            )
+            source_moment = {5: None, 6: 5}.get(mmt, mmt)
+            if source_moment is not None:
+                self.source.append_round_6steps(
+                    circuitry,
+                    moment=source_moment,
+                    prefix="SRC:TPT2",
+                    inactive=self.__inactive_source,
+                    tag=MSC_STABILIZERS,
+                )
             circuitry.append_tick()
 
     def append_expansion(self, circuitry: Circuitry):
@@ -334,23 +338,23 @@ class MagicStateCultivation:
         # padding = (memories * self.target.distance) - 11
         # rounds = self.target.distance + padding
 
-        rounds = 3
+        rounds = 4
 
         # Append the rounds of the expansion stage
         self.__expansion.append_expansion(circuitry, rounds=rounds)
 
         return rounds
 
-    def critical_on_seam(self, stabilizer: str, location: tuple[float, float]) -> bool:
-        sx, sy = self.source.anchor
-        j, i = location[0] - sx - 0.5, location[1] - sy - 0.5
-        return (
-            stabilizer == "X"
-            and i >= 0
-            and j >= 0
-            and i + j <= self.source.distance // 2
-            and (i + j) % 2 == 1
-        )
+    # def critical_on_seam(self, stabilizer: str, location: tuple[float, float]) -> bool:
+    #     sx, sy = self.source.anchor
+    #     j, i = location[0] - sx - 0.5, location[1] - sy - 0.5
+    #     return (
+    #         stabilizer == "X"
+    #         and i >= 0
+    #         and j >= 0
+    #         and i + j <= self.source.distance // 2
+    #         and (i + j) % 2 == 1
+    #     )
 
     def annotate_detectors(
         self, circuitry: Circuitry, sdc_rounds: int, exp_rounds: int
@@ -387,7 +391,7 @@ class MagicStateCultivation:
                 prepared=Pauli.X,
                 prefix="SRC:TPT",
                 inactive=self.__inactive_source,
-                postselected_stabilizer=self.critical_on_seam,
+                # postselected_stabilizer=self.critical_on_seam,
             )
 
             if exp_rounds > 0:
@@ -417,15 +421,17 @@ class MagicStateCultivation:
                                 f"TGT:EXP:R0:X{qti}", tags=DetectorTag.COMPLEMENTARY_GAP
                             )
                     elif ql in self.__junction.x_ancilla:
+                        # Recovered X-stabilizer, measured by the junction ancilla at `ql`.
+                        qji = list(self.__junction.x_ancilla).index(ql)
                         circuitry.annotate_detector(
                             f"TGT:EXP:R0:X{qti}",
-                            "JCT:TPT2:X0",
+                            f"JCT:TPT2:X{qji}",
                             tags=DetectorTag.COMPLEMENTARY_GAP,
                         )
                     elif not self.__inactive_source(ql):
                         tags = DetectorTag.COMPLEMENTARY_GAP
-                        if self.critical_on_seam("X", ql):
-                            tags |= DetectorTag.POSTSELECTED
+                        # if self.critical_on_seam("X", ql):
+                        #     tags |= DetectorTag.POSTSELECTED
                         circuitry.annotate_detector(
                             f"TGT:EXP:R0:X{qti}", f"SRC:TPT2:X{qsi}", tags=tags
                         )
@@ -434,7 +440,7 @@ class MagicStateCultivation:
                     circuitry,
                     rounds=exp_rounds,
                     prefix="TGT:EXP:R",
-                    postselected_stabilizer=self.critical_on_seam,
+                    # postselected_stabilizer=self.critical_on_seam,
                 )
 
     def expansion_byproducts(

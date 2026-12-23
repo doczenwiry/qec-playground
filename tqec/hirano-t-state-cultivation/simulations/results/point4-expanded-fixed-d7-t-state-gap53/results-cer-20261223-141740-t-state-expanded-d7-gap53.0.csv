@@ -1,0 +1,2 @@
+k,scenario,circuit_hash,noise_sites,total_shots,hard_gap_discarded_shots,hard_gap_surviving_shots,hard_gap_logical_errors,gap_threshold,logical_error_rate,logical_error_rate_wald_ci
+3,Expanded,b5b488ad8d11fa1189e6d9700bc56355c2211a7ef0af2d633e3564c36d4ff1d9,4156,84000000.0,54036166.0,29963834.0,100.0,53.0,3.3373566279936005e-06,6.541208075668073e-07

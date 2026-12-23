@@ -27,9 +27,10 @@ logger = logging.getLogger(__name__)
 class JunctionPatch:
     MOMENTS = range(6)
 
-    QUBITS = {"X": [(1.5, 0.5)], "Z": [(0.5, 0.5), (2.5, 0.5), (4.5, 0.5)]}
+    QUBITS = {"X": [(1.5, 0.5), (3.5, 0.5)], "Z": [(0.5, 0.5), (2.5, 0.5), (4.5, 0.5)]}
     STABILIZERS = {
         "X": [
+            [(-0.5, +0.5), (+0.5, +0.5)],
             [(-0.5, +0.5), (+0.5, +0.5)],
         ],
         "Z": [
@@ -39,8 +40,11 @@ class JunctionPatch:
         ],
     }
 
-    LEFT_STABILIZER_SCHEDULE = [(-0.5, -0.5), (+0.5, +0.5), None, None]
-    RECOVERED_STABILIZER_SCHEDULE = [None, None, (-0.5, +0.5), (+0.5, +0.5)]
+    LEFT_STABILIZER_SCHEDULE = [(-0.5, -0.5), (+0.5, +0.5), None, None, None]
+    RECOVERED_STABILIZER_SCHEDULE = [
+        [None, None, (-0.5, +0.5), (+0.5, +0.5), None],  # X0 at (4.5, 3.5)
+        [None, None, None, (+0.5, +0.5), (-0.5, +0.5)],  # X1 at (6.5, 3.5)
+    ]
 
     def __init__(self, array: QubitArray, anchor: tuple[int, int] = (1, 3)):
         self.__physical_qubits = array
@@ -101,6 +105,12 @@ class JunctionPatch:
                 tags=tags,
             )
 
+    @staticmethod
+    def _interaction(schedule, moment: int):
+        """Interaction of `schedule` at CX moment `moment` (1-based), None if it idles."""
+        index = moment - 1
+        return schedule[index] if 0 <= index < len(schedule) else None
+
     def append_syndrome(
         self,
         circuit: Circuitry,
@@ -109,20 +119,24 @@ class JunctionPatch:
         recovered_stabilizers: bool = False,
         tag: str = "",
     ):
+        # Recovering the X-stabilizers takes an extra CX layer, so the measurement moves to 6.
+        measure_moment = 6 if recovered_stabilizers else 5
         match moment:
             case 0:
                 circuit.append("RZ", self.z_ancilla.values())
                 if recovered_stabilizers:
                     circuit.append("RX", self.x_ancilla.values())
-            case 1 | 2 | 3 | 4:
+            case m if 1 <= m < measure_moment:
                 cx_targets = []
                 for zi, ((px, py), za) in enumerate(self.z_ancilla.items()):
                     if zi != 0:
-                        interaction = SurfaceCodePatch.SCHEDULE["6_STEPS"]["Z"][
-                            moment - 1
-                        ]
+                        interaction = JunctionPatch._interaction(
+                            SurfaceCodePatch.SCHEDULE["6_STEPS"]["Z"], moment
+                        )
                     else:
-                        interaction = JunctionPatch.LEFT_STABILIZER_SCHEDULE[moment - 1]
+                        interaction = JunctionPatch._interaction(
+                            JunctionPatch.LEFT_STABILIZER_SCHEDULE, moment
+                        )
                     if (
                         interaction is None
                         or interaction not in JunctionPatch.STABILIZERS["Z"][zi]
@@ -134,9 +148,9 @@ class JunctionPatch:
                     cx_targets.append(za)
                 if recovered_stabilizers:
                     for xi, ((px, py), xa) in enumerate(self.x_ancilla.items()):
-                        interaction = JunctionPatch.RECOVERED_STABILIZER_SCHEDULE[
-                            moment - 1
-                        ]
+                        interaction = JunctionPatch._interaction(
+                            JunctionPatch.RECOVERED_STABILIZER_SCHEDULE[xi], moment
+                        )
                         if (
                             interaction is None
                             or interaction not in JunctionPatch.STABILIZERS["X"][xi]
@@ -146,8 +160,9 @@ class JunctionPatch:
                         qd = self.__physical_qubits.qubits[px + dx, py + dy]
                         cx_targets.append(xa)
                         cx_targets.append(qd)
-                circuit.append("CX", cx_targets)
-            case 5:
+                if cx_targets:
+                    circuit.append("CX", cx_targets)
+            case m if m == measure_moment:
                 circuit.append("MZ", self.z_ancilla.values())
                 for qi, qz in enumerate(self.z_ancilla.values()):
                     self.__physical_qubits.record_measurement(f"{prefix}:Z{qi}", qz)
