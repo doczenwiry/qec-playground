@@ -1,0 +1,13 @@
+{
+  "dem_errors": 7662,
+  "detectors": 461,
+  "detectors_by_tag": {
+    "complementary-gap": 424,
+    "postselected": 31,
+    "postselected,complementary-gap": 6
+  },
+  "measurements": 514,
+  "observables": 2,
+  "qubits": 163,
+  "unrecorded_labels": 0
+}

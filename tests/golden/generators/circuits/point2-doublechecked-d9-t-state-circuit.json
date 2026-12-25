@@ -1,0 +1,11 @@
+{
+  "dem_errors": 390,
+  "detectors": 22,
+  "detectors_by_tag": {
+    "postselected": 22
+  },
+  "measurements": 23,
+  "observables": 1,
+  "qubits": 20,
+  "unrecorded_labels": 138
+}
