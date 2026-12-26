@@ -22,7 +22,7 @@ I[D6] 4
 #!pragma POLYGON(0,0,1,0.5) 9 0 4 8
 #!pragma POLYGON(0,1,0,0.5) 8 4 3 12
 #!pragma POLYGON(1,0,0,0.5) 9 8 12 13
-TICK
+TICK[start]
 R[X0] 7
 R[X1] 2
 R[X2] 6
@@ -45,7 +45,7 @@ MX[X3] 11
 MX[X4] 10
 MX[X5] 5
 MX[X6] 1
-TICK
+TICK[final]
 #!pragma POLYGON(0,0,1,0.5) 1 6 7 2
 #!pragma POLYGON(0,1,0,0.5) 5 10 6 1
 #!pragma POLYGON(1,0,0,0.5) 6 10 11 7

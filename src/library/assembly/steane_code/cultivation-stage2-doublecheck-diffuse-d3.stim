@@ -26,7 +26,7 @@ I[D6] 5
 #!pragma POLYGON(0,0,1,0.5) 11 0 5 10
 #!pragma POLYGON(0,1,0,0.5) 10 5 4 14
 #!pragma POLYGON(1,0,0,0.5) 11 10 14 16
-TICK
+TICK[start]
 RX 6 15
 S[proxy:T] 11 14 5
 S_DAG[proxy:T_DAG] 0 10 16 4
@@ -79,7 +79,7 @@ M[Z0] 17
 M[Z1] 9
 S_DAG[proxy:T_DAG] 11 14 5
 S[proxy:T] 0 10 16 4
-TICK
+TICK[final]
 I[D0] 11
 I[D1] 0
 I[D2] 10
