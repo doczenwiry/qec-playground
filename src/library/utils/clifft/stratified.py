@@ -131,8 +131,6 @@ def _compute_cer_curve(
         console=Console(width=160),
         transient=False,
     ) as bars:
-        bars.console.print(f"Computing Conditional Error Rates for {scenario} ...")
-
         scenario_task = bars.add_task(scenario, total=len(strata), errors="")
 
         tasks: dict[int, TaskID] = {}
@@ -307,8 +305,12 @@ def compute_cer_curves(
             deterministic=True,
         )
 
+        # Decomposition is only needed to build a matching graph for decoded detectors.
+        decompose = any(
+            not d.is_postselected for d in StimConversion.parse_detectors(circuit)
+        )
         dem = StimConversion.to_stim(circuit, per=1e-3).detector_error_model(
-            decompose_errors=True, ignore_decomposition_failures=True
+            decompose_errors=decompose, ignore_decomposition_failures=decompose
         )
         # Prepare the evaluator strategy that will count the logical errors among the shots
         evaluator: AbstractResultsEvaluator = evaluator_factory(
