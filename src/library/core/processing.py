@@ -15,7 +15,6 @@
 from dataclasses import dataclass, replace
 from typing import Optional, Iterable
 
-import itertools
 import stim
 import clifft
 
@@ -308,11 +307,11 @@ class StimConversion:
                         "An instruction should have at most a single expectation tag."
                     )
                 line = "EXP_VAL " + " ".join(
-                    f"{pauli}{qubit}"
-                    for pauli, qubit in itertools.product(
-                        tag[len(EXPECTATIONS_PREFIX) :],
-                        [target.value for target in instruction.targets_copy()],
+                    "*".join(
+                        f"{pauli}{target.value}"
+                        for target in instruction.targets_copy()
                     )
+                    for pauli in tag[len(EXPECTATIONS_PREFIX) :]
                 )
                 expected += 1
         return line

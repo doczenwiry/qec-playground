@@ -15,6 +15,7 @@
 import hashlib
 import os
 from collections import Counter
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Optional, Iterable, cast
@@ -58,6 +59,16 @@ SEED = 42
 
 def _append_csv(path: Path, frame: pandas.DataFrame, index: bool) -> None:
     frame.to_csv(path, mode="a", header=not path.exists(), index=index)
+
+
+def _protocol_of(scenario: str, protocols: Sequence[str]) -> str:
+    """The protocol of a scenario: the longest protocol name its key starts with."""
+    matches = [p for p in protocols if scenario.startswith(p)]
+    if not matches:
+        raise ValueError(
+            f"Scenario {scenario!r} matches none of the protocols {list(protocols)}."
+        )
+    return max(matches, key=len)
 
 
 def _compute_cer_curve(
@@ -276,7 +287,7 @@ def compute_cer_curves(
     shots_per_stratum: float = 1e6,
     shots_per_batch: float = 1e6,
     max_errors: float = np.inf,
-    replace_proxies: bool = False,
+    protocols: Sequence[str] = (),
     workers: int = (os.process_cpu_count() or 2) - 1,
 ) -> tuple[pandas.DataFrame, pandas.DataFrame]:
     """Computes the PER/LER curves using reweighted Stratified Monte Carlo Sampling."""
@@ -306,12 +317,16 @@ def compute_cer_curves(
         }
     )
 
+    # Resolve every scenario's protocol before any simulation starts.
+    names = {scenario: _protocol_of(scenario, protocols) for scenario in scenarios}
+    # One timestamp for the whole call: each protocol's points share a pair of files.
+    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    directory = Path("results/")
+    directory.mkdir(exist_ok=True)
+
     for index, (scenario, circuit) in enumerate(scenarios.items()):
-        timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        directory = Path("results/")
-        directory.mkdir(exist_ok=True)
-        cer_path = directory / f"results-cer-{timestamp}-{scenario}.csv"
-        gap_path = directory / f"results-gap-{timestamp}-{scenario}.csv"
+        cer_path = directory / f"results-cer-{timestamp}-{names[scenario]}.csv"
+        gap_path = directory / f"results-gap-{timestamp}-{names[scenario]}.csv"
 
         # Compile the Clifft program to compute the Conditional Error Rates (w/ postselected detectors).
         program = StimConversion.to_clifft(

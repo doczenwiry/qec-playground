@@ -47,7 +47,7 @@ class ExpectationBasedEvaluator(AbstractResultsEvaluator):
     def build(
         circuit: stim.Circuit,
         program: clifft.Program,
-        expectations: Mapping[str, float],
+        expectations: Optional[Mapping[str, float]] = None,
         dem: Optional[stim.DetectorErrorModel] = None,
     ) -> AbstractResultsEvaluator:
         # Ensure there are three probes available to extract the expectations.
@@ -62,9 +62,29 @@ class ExpectationBasedEvaluator(AbstractResultsEvaluator):
                 decompose_errors=True, ignore_decomposition_failures=True
             )
 
-        decoders: dict[Pauli, AbstractDecoder] = {}
-        for observable in (Pauli.X, Pauli.Z):
-            decoders[observable] = MatchingDecoder.build(circuit, observable, dem=dem)
+        # Only build decoders for the bases that have decoded (non-postselected) detectors.
+        bases = {
+            d.basis
+            for d in StimConversion.parse_detectors(circuit)
+            if not d.is_postselected
+        }
+        decoders: dict[Pauli, AbstractDecoder] = {
+            basis: MatchingDecoder.build(circuit, basis, dem=dem)
+            for basis in (Pauli.X, Pauli.Z)
+            if basis in bases
+        }
+
+        # Learn the expectations from noiseless shots; they must agree to be a reference.
+        if expectations is None:
+            clean = clifft.sample_k_survivors(
+                program, shots=8, k=0, seed=0, keep_records=True
+            )
+            values = np.asarray(clean.exp_vals)[:, :3]
+            if not np.allclose(values, values[0], atol=1e-6):
+                raise ValueError(
+                    "Noiseless expectation values differ between shots: the state is not fixed."
+                )
+            expectations = dict(zip("XYZ", values[0].tolist()))
 
         return ExpectationBasedEvaluator(
             decoders=decoders,
@@ -82,11 +102,14 @@ class ExpectationBasedEvaluator(AbstractResultsEvaluator):
                 "Results do not contain enough values of Pauli-expectation probes."
             )
 
+        unflipped = np.zeros(len(results.exp_vals), dtype=np.int8)
         flips = {
-            observable: self.decoders[observable]
-            .decode(results.detectors)
-            .astype(np.int8)
-            for observable in (Pauli.X, Pauli.Z)
+            basis: (
+                self.decoders[basis].decode(results.detectors).astype(np.int8)
+                if basis in self.decoders
+                else unflipped
+            )
+            for basis in (Pauli.X, Pauli.Z)
         }
 
         corrected = results.exp_vals[:, :3] * np.column_stack(
