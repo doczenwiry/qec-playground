@@ -428,7 +428,7 @@ class StimConversion:
                     if not tgt.is_combiner
                 )
                 if gate.produces_measurements:
-                    if NOISELESS in instruction_tags:
+                    if NOISELESS in instruction_tags or per is None:
                         noisy.append(instruction)
                     else:
                         noisy.append(
@@ -459,6 +459,8 @@ class StimConversion:
                     and len(idling) > 0
                 ):
                     noisy.append("DEPOLARIZE1", idling, per)
+            elif gate.is_noisy_gate:
+                noisy.append(instruction)
             else:
                 raise NotImplementedError(f"Unrecognized instruction : {instruction}")
 

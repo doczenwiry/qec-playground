@@ -50,6 +50,7 @@ def plot_conditional_error_rates(
     strata: Optional[range] = None,
     label: Optional[str] = None,
     title: Optional[str] = None,
+    max_errors: Optional[int] = None,
     figsize: tuple[float, float] = (14, 7),
 ):
     scenarios = results["scenario"].unique()
@@ -132,7 +133,10 @@ def plot_conditional_error_rates(
     cnt_ax.set_yscale("log")
     cnt_ax.set_ylim(0.8, 1.25e3)
     cnt_ax.set_yticks([1e0, 1e1, 1e2, 1e3])
-    cnt_ax.axhline(1e2, color="red", linestyle="--", linewidth=2.0, alpha=0.5)
+    if max_errors is not None:
+        cnt_ax.axhline(
+            max_errors, color="red", linestyle="--", linewidth=2.0, alpha=0.5
+        )
 
     cer_ax.set_zorder(cnt_ax.get_zorder() + 1)
     cer_ax.patch.set_visible(False)

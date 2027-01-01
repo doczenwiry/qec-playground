@@ -315,17 +315,14 @@ def compute_cer_curves(
 
         # Compile the Clifft program to compute the Conditional Error Rates (w/ postselected detectors).
         program = StimConversion.to_clifft(
-            circuit,
-            per=float(0.001),
-            replace_proxies=replace_proxies,
-            deterministic=True,
+            circuit, replace_proxies=True, deterministic=True
         )
 
         # Decomposition is only needed to build a matching graph for decoded detectors.
         decompose = any(
             not d.is_postselected for d in StimConversion.parse_detectors(circuit)
         )
-        dem = StimConversion.to_stim(circuit, per=1e-3).detector_error_model(
+        dem = StimConversion.to_stim(circuit).detector_error_model(
             decompose_errors=decompose, ignore_decomposition_failures=decompose
         )
         # Prepare the evaluator strategy that will count the logical errors among the shots
@@ -366,7 +363,6 @@ def compute_ler_curves(
     circuit: stim.Circuit,
     results_cer: pandas.DataFrame,
     noise_levels: Optional[np.ndarray] = None,
-    replace_proxies: bool = False,
     file_tags: Optional[str] = None,
 ) -> pandas.DataFrame:
     """Computes the PER/LER curves using reweighted Stratified Monte Carlo Sampling."""
