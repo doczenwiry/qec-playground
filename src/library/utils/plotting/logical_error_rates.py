@@ -11,7 +11,7 @@
 #   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #   See the License for the specific language governing permissions and
 #   limitations under the License.
-
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Optional
 
@@ -40,13 +40,27 @@ def load_logical_error_rates(*filenames: Path) -> pandas.DataFrame:
     ).sort_values(["scenario", "physical_error_rate"])
 
 
+MARKERS = ("s", "o", "^", "D", "v", "P", "X", "*")
+
+
 def plot_logical_error_rates(
     results_ler: pandas.DataFrame,
     title: Optional[str] = None,
     label: Optional[str] = None,
     noise_levels: Optional[np.ndarray] = None,
     estimate_distance: bool = True,
+    protocols: Optional[Sequence[str]] = None,
 ):
+    # Longest matching prefix wins, so "tqec-color" cannot capture "tqec-color3-...".
+    def marker(scenario: str) -> str:
+        if protocols is None:
+            return "o"
+        matches = [i for i, p in enumerate(protocols or []) if scenario.startswith(p)]
+        if not matches:
+            return "o"
+        best = max(matches, key=lambda i: len(protocols[i]))
+        return MARKERS[best % len(MARKERS)]
+
     if noise_levels is None:
         noise_levels = np.logspace(-7, -2, num=11)
 
@@ -76,7 +90,7 @@ def plot_logical_error_rates(
             label=identifier,
             color=color,
             zorder=3,
-            marker="o",
+            marker=marker(scenario),
         )
 
         minimum = np.maximum(

@@ -26,11 +26,8 @@ def _compute_overhead_curve(
     per: float = 1e-3,
 ) -> pandas.DataFrame:
 
-    scenario_gaps = results_gap[
-        (results_gap["scenario"] == scenario)
-        & np.isfinite(results_gap["complementary_gap"])
-    ]
     scenario_cers = results_cer[results_cer["scenario"] == scenario]
+    scenario_gaps = results_gap[results_gap["scenario"] == scenario]
 
     pivot = dict(index="k", columns="complementary_gap", aggfunc="sum", fill_value=0)
 

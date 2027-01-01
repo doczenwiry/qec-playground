@@ -56,6 +56,10 @@ __all__ = ["compute_cer_curves", "compute_ler_curves"]
 SEED = 42
 
 
+def _append_csv(path: Path, frame: pandas.DataFrame, index: bool) -> None:
+    frame.to_csv(path, mode="a", header=not path.exists(), index=index)
+
+
 def _compute_cer_curve(
     scenario: str,
     circuit: stim.Circuit,
@@ -66,6 +70,8 @@ def _compute_cer_curve(
     shots_per_stratum: float,
     shots_per_batch: float = 1e6,
     max_errors: float = np.inf,
+    cer_path: Optional[Path] = None,
+    gap_path: Optional[Path] = None,
     workers: int = (os.cpu_count() or 2) - 1,
 ) -> tuple[pandas.DataFrame, pandas.DataFrame]:
     """Compute the Conditional Error Rates."""
@@ -205,6 +211,7 @@ def _compute_cer_curve(
 
                 batch += 1
 
+            gap_start = len(results_gap)
             for gap in sorted(surviving_gaps):
                 results_gap.loc[len(results_gap)] = {
                     "scenario": scenario,
@@ -247,6 +254,10 @@ def _compute_cer_curve(
                 "logical_error_rate": logical_error_rate,
                 "logical_error_rate_wald_ci": logical_error_rate_wald_ci,
             }
+            if cer_path is not None:
+                _append_csv(cer_path, results_cer.loc[[k]], index=True)
+            if gap_path is not None:
+                _append_csv(gap_path, results_gap.loc[gap_start:], index=False)
 
         bars.update(
             scenario_task,
@@ -267,7 +278,6 @@ def compute_cer_curves(
     max_errors: float = np.inf,
     replace_proxies: bool = False,
     workers: int = (os.process_cpu_count() or 2) - 1,
-    file_tags: Optional[str] = None,
 ) -> tuple[pandas.DataFrame, pandas.DataFrame]:
     """Computes the PER/LER curves using reweighted Stratified Monte Carlo Sampling."""
     results_cer: pandas.DataFrame = pandas.DataFrame(
@@ -297,6 +307,12 @@ def compute_cer_curves(
     )
 
     for index, (scenario, circuit) in enumerate(scenarios.items()):
+        timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        directory = Path("results/")
+        directory.mkdir(exist_ok=True)
+        cer_path = directory / f"results-cer-{timestamp}-{scenario}.csv"
+        gap_path = directory / f"results-gap-{timestamp}-{scenario}.csv"
+
         # Compile the Clifft program to compute the Conditional Error Rates (w/ postselected detectors).
         program = StimConversion.to_clifft(
             circuit,
@@ -332,18 +348,12 @@ def compute_cer_curves(
             shots_per_batch=shots_per_batch,
             max_errors=max_errors,
             workers=workers,
+            cer_path=cer_path,
+            gap_path=gap_path,
         )
 
         results_cer = pandas.concat([results_cer, scenario_cer])
         results_gap = pandas.concat([results_gap, scenario_gap], ignore_index=True)
-
-    if file_tags is not None:
-        timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        directory = Path("results/")
-        directory.mkdir(exist_ok=True)
-        tag = ("-" + file_tags) if file_tags != "" else ""
-        results_cer.to_csv(directory / f"results-cer-{timestamp}{tag}.csv")
-        results_gap.to_csv(directory / f"results-gap-{timestamp}{tag}.csv", index=False)
 
     return results_cer, results_gap
 
