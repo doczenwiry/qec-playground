@@ -18,6 +18,7 @@ from typing import Optional
 
 import matplotlib.pyplot as plt
 import matplotlib.transforms as tsf
+import numpy as np
 import pandas
 
 from library.utils.plotting.common import load_dataframe
@@ -48,91 +49,99 @@ def plot_conditional_error_rates(
     results: pandas.DataFrame,
     strata: Optional[range] = None,
     label: Optional[str] = None,
+    title: Optional[str] = None,
     figsize: tuple[float, float] = (14, 7),
 ):
     scenarios = results["scenario"].unique()
-    scenarios_count = len(scenarios)
-    fig, axes = plt.subplots(nrows=scenarios_count, ncols=1, figsize=figsize)
-    if scenarios_count == 1:
-        axes = [axes]
+    fig, cer_ax = plt.subplots(nrows=1, ncols=1, figsize=figsize)
+    cnt_ax = cer_ax.twinx()
+    ks = strata or range(int(results.index.min()), int(results.index.max()) + 1)
+    width = 0.8 / len(scenarios)
 
     for index, scenario in enumerate(scenarios):
-        cer_ax = axes[index]
         cer_data = results[results["scenario"] == scenario]
-
-        ks = strata or range(int(cer_data.index.min()), int(cer_data.index.max()) + 1)
-        missing = [k for k in ks if k not in cer_data.index]
-
+        offset = (index - (len(scenarios) - 1) / 2) * width
         color = f"C{index}"
+        identifier = (f"{label} {index} - " if label is not None else "") + scenario
+
         cer_ax.errorbar(
-            cer_data.index,
-            cer_data["logical_error_rate"],
+            x=cer_data.index + offset,
+            y=cer_data["logical_error_rate"],
             yerr=cer_data["logical_error_rate_wald_ci"],
             color=color,
             zorder=4,
+            label=identifier,
             fmt="o-",
-            capsize=3,
+            markersize=4,
+            capsize=2,
         )
-
-        cer_ax.set_xticks(list(ks))
-        cer_ax.set_xlim(ks.start - 0.5, ks.stop - 0.5)
-        cer_ax.set_xlabel("Number of faults [k]")
-
-        top = cer_ax.get_ylim()[1]
-        ticks = cer_ax.yaxis.get_major_locator().tick_values(0.0, top)
-        cer_ax.set_yticks(ticks[(ticks >= 0.0) & (ticks <= top)])
-        cer_ax.set_ylim(-0.05 * top, top)
-
-        cer_ax.set_ylabel("Logical error rate")
-        cer_ax.tick_params(axis="y")
-
-        identifier = (f"{label} {index} - " if label is not None else "") + scenario
-        cer_ax.set_title(identifier)
-        cer_ax.grid(axis="y", alpha=0.3)
-
-        transform = tsf.blended_transform_factory(cer_ax.transData, cer_ax.transAxes)
-        for k in missing:
-            cer_ax.add_patch(
-                Rectangle(
-                    (k - 0.333, 0.02),
-                    0.666,
-                    0.96,
-                    transform=transform,
-                    facecolor="lightgray",
-                    hatch="///",
-                    hatchcolor="red",
-                    edgecolor="red",
-                    linewidth=1,
-                    zorder=1,
-                )
-            )
-            cer_ax.text(
-                k,
-                0.5,
-                "No data",
-                transform=transform,
-                ha="center",
-                va="center",
-                rotation=90,
-                fontsize=9,
-                color="red",
-                zorder=2,
-                bbox=dict(facecolor="lightgray", edgecolor="none", pad=2),
-            )
 
         counts = cer_data["hard_gap_logical_errors"]
-        cnt_ax = cer_ax.twinx()
         cnt_ax.bar(
-            cer_data.index,
-            counts.where(counts > 0),
+            x=cer_data.index + offset,
+            height=counts.where(counts > 0),
             color=color,
-            alpha=0.1,
-            width=0.666,
+            alpha=0.2,
+            width=width,
         )
-        cnt_ax.axhline(1e2, color="red", linestyle="--", alpha=0.4)
-        cnt_ax.set_yscale("log")
-        cnt_ax.set_ylabel("Logical errors count")
-        cnt_ax.set_ylim(bottom=0.8, top=max(1.2 * counts.max(), 1e3))
+
+    transform = tsf.blended_transform_factory(cer_ax.transData, cer_ax.transAxes)
+    for k in ks:
+        if k in results.index:
+            continue
+
+        cer_ax.add_patch(
+            Rectangle(
+                (k - 0.4, 0.02),
+                0.8,
+                0.96,
+                transform=transform,
+                facecolor="lightgray",
+                hatch="///",
+                hatchcolor="red",
+                edgecolor="red",
+                linewidth=1,
+                zorder=1,
+            )
+        )
+
+        cer_ax.text(
+            k,
+            0.5,
+            "Missing data",
+            transform=transform,
+            ha="center",
+            va="center",
+            rotation=90,
+            fontsize=9,
+            color="red",
+            zorder=2,
+            bbox=dict(facecolor="lightgray", edgecolor="none", pad=2),
+        )
+
+    cer_ax.set_xticks(list(ks))
+    cer_ax.set_xlim(ks.start - 0.5, ks.stop - 0.5)
+    cer_ax.set_xlabel("Number of faults [k]")
+
+    cer_ax.set_ylabel("Logical error rate")
+    cer_ax.set_ylim(-0.05, 1.05)
+    cer_ax.set_yticks(np.linspace(0.0, 1.0, 6))
+    cer_ax.grid(axis="y", alpha=0.3)
+
+    cnt_ax.set_ylabel("Logical errors count")
+    cnt_ax.set_yscale("log")
+    cnt_ax.set_ylim(0.8, 1.25e3)
+    cnt_ax.set_yticks([1e0, 1e1, 1e2, 1e3])
+    cnt_ax.axhline(1e2, color="red", linestyle="--", linewidth=2.0, alpha=0.5)
+
+    cer_ax.set_zorder(cnt_ax.get_zorder() + 1)
+    cer_ax.patch.set_visible(False)
+
+    cer_ax.legend(loc="upper left")
+    cer_ax.set_title(title or "Conditional Error Rates")
+
+    fig.tight_layout()
+    plt.show(fig)
 
     fig.suptitle("Conditional Error Rates")
     fig.tight_layout()
