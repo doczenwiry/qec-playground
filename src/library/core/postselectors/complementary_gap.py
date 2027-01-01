@@ -61,6 +61,10 @@ class ComplementaryGapPostselector(AbstractPostselector):
             raise ValueError(
                 f"Complementary gap detectors without an MSC identifier: {orphans}."
             )
+
+        if not any(d.is_complementary_gap and not d.is_postselected for d in detectors):
+            return ComplementaryGapPostselector(graphs={}, gap_threshold=gap_threshold)
+
         if not identifiers:
             raise ValueError(
                 "No MSC identifier found: the complementary gap is undefined."

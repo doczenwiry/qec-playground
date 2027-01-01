@@ -13,6 +13,7 @@
 #   limitations under the License.
 
 from pathlib import Path
+from typing import Optional
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -138,3 +139,83 @@ def plot_complementary_gap_histogram(
     fig.suptitle(title)
     fig.tight_layout()
     plt.show()
+
+
+def plot_complementary_gap_threshold(
+    distribution: pandas.DataFrame,
+    title: str = "Complementary gap threshold",
+    threshold: Optional[float] = None,
+    figsize: tuple[float, float] = (14, 7),
+):
+    """Gap densities (top) and the rates obtained per threshold (bottom).
+
+    Expects the output of `compute_gap_distribution`; shots with an infinite gap only
+    contribute to the cumulative rates, not to the densities.
+    """
+    finite = distribution[np.isfinite(distribution["complementary_gap"])]
+    if finite.empty:
+        raise ValueError("No finite complementary gap in the distribution.")
+
+    fig, (density_ax, rates_ax) = plt.subplots(2, 1, figsize=figsize, sharex=True)
+
+    gaps = finite["complementary_gap"]
+    density_ax.bar(
+        gaps,
+        finite["shots"].where(finite["shots"] > 0),
+        width=1.0,
+        align="edge",
+        color="C0",
+        alpha=0.5,
+        label="All shots",
+    )
+    density_ax.bar(
+        gaps,
+        finite["errors"].where(finite["errors"] > 0),
+        width=1.0,
+        align="edge",
+        color="C3",
+        alpha=0.8,
+        label="Logical errors",
+    )
+    density_ax.set_yscale("log")
+    density_ax.set_ylabel("Probability per dB")
+    density_ax.grid(which="major", alpha=0.3)
+    density_ax.legend(loc="upper right")
+
+    rates = finite["logical_error_rate"]
+    rates_ax.plot(
+        gaps,
+        rates.where(rates > 0),
+        color="C3",
+        marker="o",
+        markersize=3,
+        label="Logical error rate (gap ≥ T)",
+    )
+    rates_ax.set_yscale("log")
+    rates_ax.set_ylabel("Logical error rate")
+    rates_ax.set_xlabel("Threshold T [dB]")
+    rates_ax.grid(which="major", alpha=0.3)
+
+    survival_ax = rates_ax.twinx()
+    survival_ax.plot(
+        gaps,
+        finite["survival_rate"],
+        color="C0",
+        marker="s",
+        markersize=3,
+        label="Survival rate (gap ≥ T)",
+    )
+    survival_ax.set_ylim(0.0, 1.05)
+    survival_ax.set_ylabel("Survival rate")
+
+    handles = rates_ax.get_legend_handles_labels()
+    extra = survival_ax.get_legend_handles_labels()
+    rates_ax.legend(handles[0] + extra[0], handles[1] + extra[1], loc="lower left")
+
+    if threshold is not None:
+        for ax in (density_ax, rates_ax):
+            ax.axvline(threshold, color="black", linestyle="--", alpha=0.6)
+
+    fig.suptitle(title)
+    fig.tight_layout()
+    plt.show(fig)
