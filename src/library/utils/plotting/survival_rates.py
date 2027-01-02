@@ -11,7 +11,6 @@
 #   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #   See the License for the specific language governing permissions and
 #   limitations under the License.
-from collections.abc import Sequence
 from typing import Optional
 
 import matplotlib.pyplot as plt
@@ -30,48 +29,42 @@ def _format_rate(per: float) -> str:
 
 def plot_survival_rates(
     results_ler: pandas.DataFrame,
-    noise_levels: Sequence[float] = (1e-4, 1e-3),
+    noise_level: float = 1e-3,
     title: Optional[str] = None,
     figsize: tuple[float, float] = (14, 5.5),
-    cmap: str = "viridis",
 ):
-    """Survival rate of each scenario as bars, one bar per selected physical error rate.
+    """Survival rate of each scenario at one physical error rate, one bar per scenario.
 
-    The rates are the `surviving_shots_rate` computed by `compute_ler_curves`; a noise
+    The rates are the `surviving_shots_rate` computed by `compute_ler_curves`; the noise
     level matches a row when their physical error rates agree up to floating-point noise.
+    Each scenario takes the color of its curve in `plot_logical_error_rates` (C0, C1, ...
+    in order of appearance), so the two plots read together.
     """
     scenarios = list(results_ler["scenario"].unique())
-    levels = list(noise_levels)
-    colormap = plt.get_cmap(cmap)
+
+    rates = []
+    for scenario in scenarios:
+        rows = results_ler[
+            (results_ler["scenario"] == scenario)
+            & np.isclose(results_ler["physical_error_rate"], noise_level, rtol=1e-6)
+        ]
+        rates.append(
+            float(rows["surviving_shots_rate"].iloc[0]) if len(rows) else np.nan
+        )
 
     fig, ax = plt.subplots(nrows=1, ncols=1, figsize=figsize)
 
     positions = np.arange(len(scenarios))
-    width = 0.8 / len(levels)
-
-    for index, per in enumerate(levels):
-        rates = []
-        for scenario in scenarios:
-            rows = results_ler[
-                (results_ler["scenario"] == scenario)
-                & np.isclose(results_ler["physical_error_rate"], per, rtol=1e-6)
-            ]
-            rates.append(
-                float(rows["surviving_shots_rate"].iloc[0]) if len(rows) else np.nan
-            )
-
-        offset = (index - (len(levels) - 1) / 2) * width
-        bars = ax.bar(
-            positions + offset,
-            rates,
-            width=width,
-            color=colormap(index / max(len(levels) - 1, 1)),
-            edgecolor="black",
-            linewidth=0.6,
-            label=_format_rate(per),
-            zorder=3,
-        )
-        ax.bar_label(bars, fmt="%.3f", fontsize=7, padding=2)
+    bars = ax.bar(
+        positions,
+        rates,
+        width=0.6,
+        color=[f"C{index}" for index in range(len(scenarios))],
+        edgecolor="black",
+        linewidth=0.6,
+        zorder=3,
+    )
+    ax.bar_label(bars, fmt="%.3f", fontsize=8, padding=2)
 
     ax.set_xticks(positions, scenarios, rotation=30, ha="right")
     ax.set_xlim(-0.5, len(scenarios) - 0.5)
@@ -79,8 +72,7 @@ def plot_survival_rates(
     ax.set_yticks(np.linspace(0.0, 1.0, 6))
     ax.set_ylabel("Survival rate")
     ax.grid(axis="y", alpha=0.3, zorder=0)
-    ax.legend(title="Physical error rate", loc="upper right")
-    ax.set_title(title or "Survival rates")
+    ax.set_title(f"{title or 'Survival rates'} [{_format_rate(noise_level)}]")
 
     fig.set_dpi(120)
     fig.tight_layout()

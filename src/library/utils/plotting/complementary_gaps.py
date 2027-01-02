@@ -18,6 +18,7 @@ from typing import Optional
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas
+from scipy.stats import binom
 
 from library.utils.plotting.common import load_dataframe
 
@@ -219,3 +220,219 @@ def plot_complementary_gap_threshold(
     fig.suptitle(title)
     fig.tight_layout()
     plt.show(fig)
+
+
+def _scenario_gap_rows(
+    results_gap: pandas.DataFrame, scenario: str
+) -> tuple[pandas.DataFrame, np.ndarray]:
+    """Gap rows of a scenario, and the finite gap bins spanning its surviving shots."""
+    gap = results_gap[results_gap["scenario"] == scenario]
+    finite = gap[
+        np.isfinite(gap["complementary_gap"]) & (gap["hard_surviving_shots"] > 0)
+    ]
+    if finite.empty:
+        raise ValueError(f"No finite complementary gap recorded for {scenario}.")
+    bins = np.arange(
+        np.floor(finite["complementary_gap"].min()),
+        np.floor(finite["complementary_gap"].max()) + 1,
+    )
+    return gap, bins
+
+
+def _per_bin(
+    gap: pandas.DataFrame, values: pandas.Series, bins: np.ndarray
+) -> np.ndarray:
+    """Sum of values per finite gap bin (infinite gaps are left out)."""
+    totals = values.groupby(gap["complementary_gap"]).sum()
+    return totals.reindex(bins, fill_value=0.0).to_numpy()
+
+
+def _plot_logical_error_distribution(
+    gap: pandas.DataFrame,
+    values: pandas.Series,
+    bins: np.ndarray,
+    ylabel: str,
+    title: str,
+    threshold: Optional[float],
+    fault_distance: Optional[int],
+    figsize: tuple[float, float],
+    fontsize: int,
+    shots: Optional[pandas.Series] = None,
+):
+    """Bars of the values per gap bin, optionally split by fault weight.
+
+    With a fault distance, the strata k < fault_distance form the bottom of each bar.
+    With shots (surviving counts, so values must be counts too), the surviving shots
+    without a logical error are stacked on top of the logical errors, and the selected
+    threshold reports what it would discard. Rows with an infinite gap
+    (always kept) are reported in the legend.
+    """
+    infinite = ~np.isfinite(gap["complementary_gap"])
+    erroneous = gap["hard_logical_errors"] > 0
+    below = (
+        np.isfinite(gap["complementary_gap"]) & (gap["complementary_gap"] < threshold)
+        if threshold is not None
+        else pandas.Series(False, index=gap.index)
+    )
+
+    fig, ax = plt.subplots(figsize=figsize)
+    if fault_distance is None:
+        heights = _per_bin(gap, values, bins)
+        ax.bar(
+            bins,
+            heights,
+            width=0.8,
+            color="C3",
+            edgecolor="black",
+            linewidth=0.6,
+            label="Logical errors",
+        )
+        lowest = heights
+        discarded = f"{values[below].sum():.3g} logical errors"
+    else:
+        low = gap["k"] < fault_distance
+        heights_low = _per_bin(gap[low], values[low], bins)
+        heights_high = _per_bin(gap[~low], values[~low], bins)
+        ax.bar(
+            bins,
+            heights_low,
+            width=0.8,
+            color="C3",
+            edgecolor="black",
+            linewidth=0.6,
+            label=f"Logical errors w/ k ≤ {fault_distance - 1}",
+        )
+        ax.bar(
+            bins,
+            heights_high,
+            width=0.8,
+            bottom=heights_low,
+            color="C0",
+            edgecolor="black",
+            linewidth=0.6,
+            label=f"Logical errors w/ k ≥ {fault_distance}",
+        )
+        heights = heights_low + heights_high
+        lowest = heights_low
+        discarded = (
+            f"{values[below & low].sum():.3g} logical errors w/ k ≤ {fault_distance - 1}"
+            f", {values[below & ~low].sum():.3g} w/ k ≥ {fault_distance}"
+        )
+
+    if shots is not None:
+        ax.bar(
+            bins,
+            _per_bin(gap, shots - values, bins),
+            width=0.8,
+            bottom=heights,
+            color="C2",
+            edgecolor="black",
+            linewidth=0.6,
+            label="No logical error",
+        )
+
+    if threshold is not None:
+        label = f"Selected threshold T = {threshold:g}"
+        if shots is not None:
+            label += (
+                f"\ndiscards {shots[below].sum():.3g} of {shots.sum():.3g} shots"
+                f"\nand {discarded}"
+            )
+        ax.axvline(
+            threshold - 0.5, color="black", linestyle="--", alpha=0.6, label=label
+        )
+    if (infinite & erroneous).any() or (shots is not None and infinite.any()):
+        label = f"Infinite gap (always kept): {values[infinite].sum():.3g} errors"
+        if shots is not None:
+            label += f", {shots[infinite].sum():.3g} shots"
+        ax.plot([], [], " ", label=label)
+
+    ax.set_yscale("log")
+    positive = np.concatenate([lowest[lowest > 0], heights[heights > 0]])
+    if positive.size:
+        ax.set_ylim(bottom=positive.min() / 2)
+    ax.set_xlabel("Complementary gap [dB]", fontsize=fontsize)
+    ax.set_ylabel(ylabel, fontsize=fontsize)
+    ax.grid(which="major", axis="y", alpha=0.3)
+    handles, labels = ax.get_legend_handles_labels()
+    ax.legend(
+        handles[::-1],
+        labels[::-1],
+        loc="upper left",
+        bbox_to_anchor=(1.01, 1.0),
+        borderaxespad=0.0,
+    )
+    ax.set_title(title, fontsize=fontsize)
+    fig.tight_layout()
+    plt.show(fig)
+
+
+def plot_logical_error_complementary_gaps(
+    results_gap: pandas.DataFrame,
+    scenario: str,
+    title: str = "Complementary gap distribution of logical errors",
+    fault_distance: Optional[int] = None,
+    figsize: tuple[float, float] = (14, 5),
+    fontsize: int = 12,
+):
+    """Raw surviving shots and logical error counts per complementary gap bin.
+
+    Each bar stacks the logical errors and, on top, the shots surviving hard
+    postselection without a logical error. With a
+    fault distance, the logical errors are split into the strata k < fault_distance
+    (bottom) and k >= fault_distance (top). The counts are summed over the strata as
+    recorded (unweighted); rows with an infinite gap are reported in the legend.
+    """
+    gap, bins = _scenario_gap_rows(results_gap, scenario)
+    _plot_logical_error_distribution(
+        gap,
+        gap["hard_logical_errors"],
+        bins,
+        ylabel="Number of shots",
+        title=title,
+        threshold=None,
+        fault_distance=fault_distance,
+        figsize=figsize,
+        fontsize=fontsize,
+        shots=gap["hard_surviving_shots"],
+    )
+
+
+def plot_complementary_gap_logical_error_probabilities(
+    results_gap: pandas.DataFrame,
+    results_cer: pandas.DataFrame,
+    scenario: str,
+    per: float = 1e-3,
+    title: str = "Complementary gap distribution of logical errors",
+    threshold: Optional[float] = None,
+    fault_distance: Optional[int] = None,
+    figsize: tuple[float, float] = (14, 5),
+    fontsize: int = 12,
+):
+    """Probability that a shot carries a logical error, per complementary gap bin.
+
+    Each stratum is reweighted by the binomial probability of k faults at the physical
+    error rate per, as in `compute_gap_distribution`. With a fault distance, each bar is
+    split into the strata k < fault_distance (bottom) and k >= fault_distance (top).
+    Logical errors with an infinite gap are reported in the legend.
+    """
+    gap, bins = _scenario_gap_rows(results_gap, scenario)
+    cer = results_cer[results_cer["scenario"] == scenario]
+    if cer.empty:
+        raise ValueError(f"No conditional error rates found for scenario {scenario}.")
+    noise_sites = int(cer["noise_sites"].iloc[0])
+    pmf = pandas.Series(binom.pmf(cer.index, noise_sites, per), index=cer.index)
+    weight = (pmf / cer["total_shots"].where(cer["total_shots"] > 0)).fillna(0.0)
+    weight /= float(pmf.sum())
+
+    _plot_logical_error_distribution(
+        gap,
+        gap["hard_logical_errors"] * gap["k"].map(weight).fillna(0.0),
+        bins,
+        ylabel="P(logical error)",
+        title=title,
+        threshold=threshold,
+        fault_distance=fault_distance,
+        figsize=figsize,
+        fontsize=fontsize,
+    )
